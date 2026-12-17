@@ -113,16 +113,36 @@ final class Updater {
     }
     private static void showDialog(Activity a,int code){
         AlertDialog dialog=new AlertDialog.Builder(a).create();
+        SharedPreferences prefs=a.getSharedPreferences("live",0);
+        boolean jaanu="jaanu".equals(prefs.getString("mode","jaanu"));
+        boolean gradient=!jaanu || prefs.getBoolean("jaanuGradients",false);
+        String theme=jaanu && gradient && !prefs.getString("jaanuClassic","").isEmpty()
+            ?prefs.getString("jaanuClassic",""):jaanu?prefs.getString("jaanuTheme","rainbow"):prefs.getString("theme","spectrum");
+        int accent,highlight;
+        switch(theme){
+            case "aurora": accent=0xffc98bff;highlight=0xffecc8ff;break;
+            case "ember": accent=0xffff8a3d;highlight=0xffffc79a;break;
+            case "lagoon": accent=0xff2dd4bf;highlight=0xffa7f3e8;break;
+            case "rainbow": accent=0xffffadad;highlight=0xffffd6a5;break;
+            case "dreams": accent=0xffff99c8;highlight=0xfffcf6bd;break;
+            case "lavender": accent=0xfffdc5f5;highlight=0xfff7aef8;break;
+            case "cucumber": accent=0xffbfffdf;highlight=0xfff4ffbf;break;
+            default: accent=0xff6ea8ff;highlight=0xffbcd6ff;
+        }
         LinearLayout box=new LinearLayout(a);box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(a,24),dp(a,24),dp(a,24),dp(a,18));
-        box.setBackground(shape(Color.rgb(22,25,32),dp(a,26)));
-        TextView eyebrow=text(a,"CADENCE  ·  UPDATE",12,0xff9bbdff);eyebrow.setLetterSpacing(.12f);box.addView(eyebrow);
+        box.setBackground(shape(jaanu?0xff19151d:0xff161920,dp(a,26)));
+        TextView eyebrow=text(a,"CADENCE  ·  UPDATE",12,highlight);eyebrow.setLetterSpacing(.12f);box.addView(eyebrow);
         TextView title=text(a,"A little something new",25,0xfff1f3f7);title.setTypeface(null,Typeface.BOLD);
         LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(-1,-2);titleParams.topMargin=dp(a,14);box.addView(title,titleParams);
         TextView description=text(a,"A new Cadence update is ready. Download it now and Android will guide you through installation.",15,0xffbbc3cf);
         description.setLineSpacing(dp(a,3),1f);LinearLayout.LayoutParams desc=new LinearLayout.LayoutParams(-1,-2);desc.topMargin=dp(a,10);box.addView(description,desc);
         TextView update=text(a,"Update Cadence",16,0xff071229);update.setTypeface(null,Typeface.BOLD);update.setGravity(Gravity.CENTER);
-        update.setBackground(shape(0xffa9c9ff,dp(a,15)));LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,dp(a,50));action.topMargin=dp(a,24);box.addView(update,action);
+        GradientDrawable actionBackground=gradient
+            ?new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,new int[]{highlight,accent})
+            :shape(accent,dp(a,15));
+        actionBackground.setCornerRadius(dp(a,15));
+        update.setBackground(actionBackground);LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,dp(a,50));action.topMargin=dp(a,24);box.addView(update,action);
         TextView later=text(a,"Maybe later",15,0xffc0c8d5);later.setGravity(Gravity.CENTER);box.addView(later,new LinearLayout.LayoutParams(-1,dp(a,48)));
         update.setOnClickListener(v->{dialog.dismiss();download(a,"android-v"+code,code);});later.setOnClickListener(v->dialog.dismiss());
         dialog.setView(box);dialog.setOnShowListener(v->{Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(Math.min(dp(a,400),a.getResources().getDisplayMetrics().widthPixels-dp(a,36)),-2);}});
