@@ -1,3 +1,4 @@
+let selectedLeaveType='paid_leave';
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
 let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false;
 const day=86400000;
@@ -31,7 +32,7 @@ function reconcile(node,fresh){
     return;
   }
   const animating=node.dataset?.animating==='yes';
-  const protectedAttr=name=>(animating && (name==='open'||name==='style'||name==='data-animating')) || (name==='open' && node.classList.contains('leave-month')) || (name==='value' && node===document.activeElement);
+  const protectedAttr=name=>(animating && (name==='open'||name==='style'||name==='data-animating')) || (name==='open' && (node.classList.contains('leave-month')||node.classList.contains('leave-picker'))) || (name==='value' && node===document.activeElement);
   for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !protectedAttr(name))node.removeAttribute(name);
   for(const {name,value} of fresh.attributes)if(!protectedAttr(name)&&node.getAttribute(name)!==value)node.setAttribute(name,value);
   if(node.tagName==='INPUT')node.checked=fresh.checked;
@@ -118,12 +119,13 @@ function draw(){
         const paid=entries.filter(x=>x.type==='paid_leave').length,unpaid=entries.filter(x=>x.type==='personal_leave').length;
         const label=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,1)));
         const summary=k>l.today.slice(0,7)?'Upcoming':(paid||unpaid)?[paid?paid+' paid':'',unpaid?unpaid+' unpaid':''].filter(Boolean).join(' · '):'No leave recorded';
-        months+=`<details class="leave-month"><summary><span>${label}</span><b>${summary} ⌄</b></summary>${rows(entries)}</details>`;
+        const short=new Intl.DateTimeFormat('en-US',{month:'short',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,1)));
+        months+=`<details class="leave-month cycle-month ${k===l.today.slice(0,7)?'current':''}"><summary aria-label="${label}: ${summary}"><span class="cycle-dots">${paid?'<i class="paid-dot"></i>':''}${unpaid?'<i class="unpaid-dot"></i>':''}</span><span>${short}</span></summary><div class="cycle-detail">${rows(entries)}</div></details>`;
         if(++m===12){m=0;y++;}
       }
-      html+='<section><h2>Leave by month</h2>'+months+'</section>';
+      html+='<section class="cycle-section"><h2>This cycle</h2><small>'+safe(l.cycle)+' – '+safe(end.toISOString().slice(0,10))+'</small><div class="cycle-grid">'+months+'</div><div class="cycle-legend"><span><i class="paid-dot"></i> Paid</span><span><i class="unpaid-dot"></i> Unpaid</span></div></section><section><h2>Leave taken <small>'+records.filter(x=>x.day<=l.today).length+' recorded</small></h2>'+rows(records.filter(x=>x.day<=l.today).sort((a,b)=>b.day.localeCompare(a.day)))+'</section>';
       if(Phone.mode()==='vadu'&&!Phone.adminPaired())html+=`<section class="leave-form"><h2>Enable leave editing</h2><small>Enter the private editing code to add leave from this phone.</small><label>Editing code<input id="leave-admin-code" type="password" autocomplete="off"></label><button class="btn steel" onclick="saveLeaveAdmin()">Enable editing</button><small>${safe(Phone.leaveStatus())}</small></section>`;
-      if(Phone.mode()==='vadu'&&Phone.adminPaired())html+=`<section class="leave-form"><h2>Add leave</h2><small>Save a paid or unpaid day to Cadence.</small><label>Date<input id="leave-day" type="date" value="${safe(l.today)}"></label><label>Type<select id="leave-type"><option value="paid_leave">Paid leave</option><option value="personal_leave">Unpaid leave</option></select></label><label>Note<input id="leave-note" type="text" maxlength="200" placeholder="Optional note"></label><button class="btn steel" onclick="saveLeave()">Save leave</button><small id="leave-status">${safe(Phone.leaveStatus())}</small></section>`;
+      if(Phone.mode()==='vadu'&&Phone.adminPaired())html+=`<section class="leave-form"><h2>Add leave</h2><small>Save a paid or unpaid day to Cadence.</small><label>Date<input id="leave-day" type="date" value="${safe(l.today)}"></label><div class="leave-type-field"><span>Type</span><details class="leave-picker"><summary><span>${selectedLeaveType==='paid_leave'?'Paid leave':'Unpaid leave'}</span><i class="picker-chevron"></i></summary><div class="leave-options"><button type="button" aria-pressed="${selectedLeaveType==='paid_leave'}" onclick="chooseLeaveType('paid_leave')"><i class="paid-dot"></i>Paid leave</button><button type="button" aria-pressed="${selectedLeaveType==='personal_leave'}" onclick="chooseLeaveType('personal_leave')"><i class="unpaid-dot"></i>Unpaid leave</button></div></details><input id="leave-type" type="hidden" value="${selectedLeaveType}"></div><label>Note<input id="leave-note" type="text" maxlength="200" placeholder="Optional note"></label><button class="btn steel" onclick="saveLeave()">Save leave</button><small id="leave-status">${safe(Phone.leaveStatus())}</small></section>`;
     }
 
   }else{
@@ -226,3 +228,5 @@ function select(i){
 tabs.forEach((b,i)=>b.onclick=()=>select(i));
 document.querySelector('.mark').onclick=()=>select(0);
 select(0);setInterval(draw,1000);
+
+function chooseLeaveType(type){selectedLeaveType=type;const picker=document.querySelector('.leave-picker');if(picker)picker.open=false;draw();}
