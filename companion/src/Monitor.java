@@ -181,6 +181,7 @@ public class Monitor extends Service {
                     && System.currentTimeMillis()-etaAt<120000 && !inQuietHours()
                     && prefs.getString("mode","jaanu").equals("jaanu"))
                 manager.notify(10,notification(Sounds.etaChannel(this),etaGreeting(eta.optString("name", "baby mashooka")),etaMessage(eta)+" · "+etaDetail(eta))
+                    .setLargeIcon(android.graphics.BitmapFactory.decodeResource(getResources(),avatarResource(this,("<1 hour".equals(eta.optString("label")) || "1–2 hours".equals(eta.optString("label")))?"message":"worried")))
                     .setAutoCancel(true).build());
         } else if(!prefs.getBoolean("etaBaseline",false))prefs.edit().putBoolean("etaBaseline",true).apply();
         if(old.has("finished") && finish>old.optLong("finished") && start==0

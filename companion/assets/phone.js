@@ -93,7 +93,7 @@ function draw(){
       const hrs={'<1 hour':[0,1],'1–2 hours':[1,2],'2–3 hours':[2,3],'3–4 hours':[3,4],'4+ hours':[4,0]}[d.eta.label];
       const estimate=hrs?(hrs[0]===0?'By '+time(d.eta.at+hrs[1]*3600000):hrs[1]?time(d.eta.at+hrs[0]*3600000)+' – '+time(d.eta.at+hrs[1]*3600000):'After '+time(d.eta.at+hrs[0]*3600000))+' IST':'';
       const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
-      html+='<section class="avatar-message"><img src="avatars/vadu_booth_heart.png" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
+      html+='<section class="avatar-message"><img src="avatars/vadu_booth_'+(['<1 hour','1–2 hours'].includes(d.eta.label)?'heart':'worried')+'.png" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
     }
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
