@@ -59,12 +59,13 @@ public class Monitor extends Service {
     }
     void alert(String key,int id,String title,String line){
         boolean free=key.equals("free");
+        if(prefs.getString("mode","jaanu").equals("vadu"))return;
         if(prefs.getBoolean(key,free) && !inQuietHours()) manager.notify(id,notification(free?Sounds.channel(this):"events",title,line)
             .setAutoCancel(true).build());
     }
     String finishedTitle(){
-        if(!prefs.getBoolean("rotation",false))return prefs.getString("message","Call finished · Idle now");
-        String[] messages=prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️").split("\\n");
+        if(!prefs.getBoolean("rotation",false))return prefs.getString("message","Vadu is free now");
+        String[] messages=prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️").split("\\n");
         int index=Math.floorMod(prefs.getInt("rotationIndex",0),messages.length);
         prefs.edit().putInt("rotationIndex",index+1).apply();
         return messages[index];
@@ -100,23 +101,34 @@ public class Monitor extends Service {
                 && System.currentTimeMillis()-finish<120000)
             alert("free",2,finishedTitle(),"Portal idle since "+time(finish)+" · "+detail(d));
         if(start>0 && old.optBoolean("online")){
-            if(old.optLong("start")!=start)alert("begin",3,prefs.getString("startMessage","On call"),detail(d));
+            if(old.optLong("start")!=start)alert("begin",3,prefs.getString("startMessage","Vadu is on a call"),detail(d));
             if(d.optBoolean("ended") && !old.optBoolean("ended"))
                 alert("stream",4,"Stream ended · Still working",detail(d));
         }
         long next=d.optLong("next"), remaining=next-System.currentTimeMillis();
+        if(prefs.getString("mode","jaanu").equals("vadu")){
+            long oldNext=old.optLong("next"),oldStart=old.optLong("start");
+            if(old.optBoolean("online") && !inQuietHours()){
+                if(next>System.currentTimeMillis() && next!=oldNext && prefs.getLong("vaduNext",0)!=next){
+                    prefs.edit().putLong("vaduNext",next).apply();
+                    manager.notify(9,notification("events","Call on PC","Scheduled for "+time(next)).setAutoCancel(true).build());
+                }else if(start>0 && start!=oldStart && !(oldNext>0 && Math.abs(start-oldNext)<30*60000L)){
+                    manager.notify(9,notification("events","Call on PC","Work has started.").setAutoCancel(true).build());
+                }
+            }
+        }
         if(start==0 && next>0 && remaining>0 && remaining<=5*60000L
                 && prefs.getLong("reminded",0)!=next && prefs.getBoolean("reminder",false)){
             prefs.edit().putLong("reminded",next).apply();
             alert("reminder",6,"A little time together", "Next call at "+time(next));
         }
-        if(start==0 && next>0 && remaining>=60*60000L && prefs.getBoolean("plans",false)
+        if(start==0 && next>0 && remaining>=60*60000L && prefs.getString("mode","jaanu").equals("jaanu") && prefs.getBoolean("plans",false)
                 && prefs.getLong("plansNext",0)!=next && !inQuietHours()){
             prefs.edit().putLong("plansNext",next).apply();
             alert("plans",7,"Time for us? ❤️","Free until the next call at "+time(next));
         }
         // A shift-end alert uses the configured end time in IST. It does not predict future calls.
-        if(start==0 && prefs.getBoolean("goodnight",false) && !inQuietHours()){
+        if(start==0 && prefs.getString("mode","jaanu").equals("jaanu") && prefs.getBoolean("goodnight",false) && !inQuietHours()){
             Calendar now=Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
             String end=d.optString("shiftEnd","04:00");
             if(end.matches("([01][0-9]|2[0-3]):[0-5][0-9]")){
@@ -129,7 +141,7 @@ public class Monitor extends Service {
                 long endTime=shift.getTimeInMillis(), current=System.currentTimeMillis();
                 if(current>=endTime && current-endTime<2*60*60*1000L && prefs.getLong("goodnightShift",0)!=endTime){
                     prefs.edit().putLong("goodnightShift",endTime).apply();
-                    alert("goodnight",8,"Goodnight ❤️","The scheduled shift has ended and he is idle.");
+                    alert("goodnight",8,"Goodnight ❤️","The scheduled shift has ended and Vadu is idle.");
                 }
             }
         }

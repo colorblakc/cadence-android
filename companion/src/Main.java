@@ -74,10 +74,12 @@ public class Main extends Activity {
             o.put("quiet",prefs.getBoolean("quiet",false));
             o.put("quietStart",prefs.getString("quietStart","22:00"));
             o.put("quietEnd",prefs.getString("quietEnd","07:00"));
-            o.put("message",prefs.getString("message","Call finished · Idle now"));
-            o.put("startMessage",prefs.getString("startMessage","On call"));
-            o.put("rotationMessages",prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
+            o.put("message",prefs.getString("message","Vadu is free now"));
+            o.put("startMessage",prefs.getString("startMessage","Vadu is on a call"));
+            o.put("rotationMessages",prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
             o.put("heart",prefs.getBoolean("heart",true));
+            o.put("mode",prefs.getString("mode","jaanu"));
+            o.put("hideChecklistReminder",prefs.getBoolean("hideChecklistReminder",false));
             return o.toString();
         }catch(Exception e){return "{}";}
     }
@@ -104,7 +106,7 @@ public class Main extends Activity {
     @JavascriptInterface public void message(String value){
         String trimmed=value.trim();
         if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
-        prefs.edit().putString("message",trimmed.isEmpty()?"Call finished · Idle now":trimmed).apply();
+        prefs.edit().putString("message",trimmed.isEmpty()?"Vadu is free now":trimmed).apply();
     }
     @JavascriptInterface public void editRotation(){
         runOnUiThread(()->{
@@ -112,7 +114,7 @@ public class Main extends Activity {
             field.setSingleLine(false);
             field.setMinLines(3);
             field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            field.setText(prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
+            field.setText(prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
             new AlertDialog.Builder(this).setTitle("Finished-call messages").setMessage("One message per line")
                 .setView(field).setNegativeButton("Cancel",null)
                 .setPositiveButton("Save",(dialog,id)->rotationMessages(field.getText().toString())).show();
@@ -138,6 +140,14 @@ public class Main extends Activity {
         prefs.edit().putBoolean("heart",enabled).apply();
         Widget.refresh(this);
     }
+    @JavascriptInterface public String mode(){return prefs.getString("mode","jaanu");}
+    @JavascriptInterface public void setMode(String mode){
+        if(mode.equals("vadu") || mode.equals("jaanu")){
+            prefs.edit().putString("mode",mode).apply();
+            Widget.refresh(this);
+        }
+    }
+    @JavascriptInterface public void dismissChecklist(){prefs.edit().putBoolean("hideChecklistReminder",true).apply();}
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String theme(){return prefs.getString("theme","spectrum");}
     @JavascriptInterface public void applyTheme(String value){

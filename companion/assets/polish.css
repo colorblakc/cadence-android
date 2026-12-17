@@ -32,3 +32,17 @@ input:before{transition:transform .26s var(--ease)}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 
 input.time-input{appearance:auto;width:auto;height:auto;background:#252932;border-radius:9px;padding:8px;color:var(--text);font:inherit} input.time-input:before{display:none}
+:root[data-mode="jaanu"]{--acc:#e5aaca;--acc-hi:#ffe1ef;--acc2:#c9b8ed;--acc3:#b5d9ce;--acc-rgb:229,170,202;--acc2-rgb:201,184,237;--acc3-rgb:181,217,206;--good:#a9dfc1;--bar-sel:linear-gradient(180deg,#ffe5ef,#e6afd1 52%,#b7a2df)}
+[data-mode="jaanu"] .frame{background:radial-gradient(700px 340px at 80% -8%,#48303d,transparent 75%),#100e13}
+[data-mode="jaanu"] .frame article.metric{background:radial-gradient(ellipse 76% 145% at 104% -12%,color-mix(in srgb,var(--tone) 22%,transparent),transparent 96%),linear-gradient(122deg,#241c25,#161219)}
+[data-mode="jaanu"] section{background:#19151d}
+.group-title{font-size:12px;letter-spacing:.09em;color:var(--muted);margin:25px 5px 8px}
+.frame .settings-group{margin:0;padding:4px 16px;border-radius:20px}
+.setting-row,.settings-group summary{width:100%;min-height:56px;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;border:0;border-top:1px solid var(--line);background:none;color:var(--text);padding:13px 0;font:inherit}
+.settings-group > .setting-row:first-child,.settings-group summary{border-top:0}
+.setting-row b,.settings-group summary b{font-size:14px;font-weight:500;color:var(--acc-hi);white-space:nowrap}
+.settings-group summary{list-style:none;cursor:pointer}.settings-group summary::-webkit-details-marker{display:none}
+.setting-empty,.setting-copy{padding:16px 0;color:var(--muted);font-size:14px}.setting-subtitle{font-size:11px;letter-spacing:.08em;color:var(--faint);padding:16px 0 2px}
+.notice{background:rgba(var(--acc-rgb),.13);border:1px solid rgba(var(--acc-rgb),.24);border-radius:20px;margin-top:20px;padding:17px}
+.notice-actions{display:flex;gap:20px;margin-top:12px}.notice-actions button{border:0;background:none;color:var(--acc-hi);padding:8px 0;font:inherit}
+.settings-group .palette{padding:14px 0}

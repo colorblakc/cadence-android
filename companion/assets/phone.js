@@ -1,5 +1,5 @@
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
-let tab=0, previous='';
+let tab=0, previous='', checklistOpen=false;
 const day=86400000;
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
 const time=t=>ist(t,{hour:'numeric',minute:'2-digit',hour12:true});
@@ -52,6 +52,7 @@ let now;
 function draw(){
   now=Date.now();
   document.documentElement.dataset.theme=Phone.theme();
+  document.documentElement.dataset.mode=Phone.mode();
   const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
   const start=live&&d.start, next=live&&d.next>now?d.next:0;
   const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
@@ -63,7 +64,7 @@ function draw(){
   const rows=k=>calls.filter(r=>shift(r[0])===k);
   let html='';
   if(tab===0){
-    html=heading(live?(start?'On call':'Idle'):'Offline',live?
+    html=heading(live?(start?(Phone.mode()==='jaanu'?'Vadu is on call':'On call'):(Phone.mode()==='jaanu'?'Vadu is free':'Idle')):'Offline',live?
       (start?'Working since ':'Free since ')+time(start||d.idle)+' IST':
       (status==='Live'?'Waiting for update':status)+(d.seen?' · Last seen '+date(d.seen)+' '+time(d.seen)+' IST':''));
     if(!live)html+='<button class="btn" onclick="Phone.pair()">Connect to Cadence</button>';
@@ -99,35 +100,31 @@ function draw(){
       html+='<section><h2>Upcoming leave</h2>'+(l.upcoming&&l.upcoming.length?l.upcoming.map(x=>`<div class="row"><span>${x.day}</span><b>${x.type==='paid_leave'?'Paid leave':'Unpaid leave'}</b></div>`).join(''):'<small>No upcoming leave recorded</small>')+'</section>';
     }
   }else{
-    const checks=JSON.parse(Phone.checks());
-    const check=(title,ok,note,action,button)=>`<div class="row"><span>${title}<small>${note}</small></span><button class="link" onclick="${action}">${ok?'On':'Review'}${button?' · '+button:''}</button></div>`;
-    const last=d.seen?'Last HUD update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
-    html=heading('Alerts','Choose when to get notified')+
-      `<section><h2>Connection and notifications</h2><small>${status} · ${last}</small>`+
-      check('App notifications',checks.notifications,'Needed for alerts and the live notification.',"Phone.openSettings('notifications')",'Settings')+
-      check('Live timer notification',checks.live,'Keeps the timer in the notification drawer.',"Phone.openSettings('live')",'Settings')+
-      check('Finished-call notification',checks.finished,'Controls the finished-call sound and alert.',"Phone.openSettings('finished')",'Settings')+
-      check('Live monitoring',checks.monitor,checks.paired?'Keep monitoring on for live updates.':'Connect using the pairing code.',"Phone.resume()",checks.monitor?'Restart':'Start')+
-      check('Battery optimization',checks.battery,'Allow background activity for more reliable updates.',"Phone.openSettings('battery')",'Settings')+
-      check('Background restriction',!checks.restricted,checks.restricted?'Background activity is restricted.':'No Android background restriction detected.',"Phone.openSettings('app')",'Settings')+
-      '</section><section>'+
-      [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.'],['reminder','Next-call reminder','A gentle reminder up to five minutes before the next call.'],['rotation','Rotate finished-call messages','Cycle through your own messages when a call finishes.'],['goodnight','Goodnight after the shift','When the scheduled shift has ended and he is idle.'],['plans','A little time together','When at least an hour remains until the next known call.']].map(([key,title,note])=>
-      `<label><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`).join('')+
-      `<label><span>Quiet hours<small>Pause call alerts during these hours, using this phone’s local time. The live timer continues.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label>
-      <div class="row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div>
-      <div class="row"><span>Call-start message<small>Choose a message for when work begins.</small></span><button class="link" onclick="editStartMessage()">Edit</button></div>
-      <label><span>Heart on the widget<small>Show a heart when he is idle.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label>
-      <div class="row"><span>Rotating messages<small>One message per line. Used when rotation is on.</small></span><button class="link" onclick="editRotation()">Edit</button></div>
-      <div class="row"><span>Finished-call message<small>Choose the words shown in the notification.</small></span><button class="link" onclick="editMessage()">Edit</button></div>
-      <div class="row"><div>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small>
-      <button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>
-      ${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</div>
-      <button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button></div></section>
-      <section><h2>Theme</h2><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{
-        const key=name.toLowerCase();
-        return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i></i>${name}</button>`;
-      }).join('')}</div></section>`+
-      '<section><h2>Live updates</h2><small>'+status+' · Includes the ongoing timer and widgets.</small><button class="btn" onclick="Phone.pair()">Connect</button>'+(Phone.enabled('run')?'<button class="btn steel" onclick="Phone.stop()">Pause</button>' :'')+'</section><button class="link" onclick="Phone.updates()">Check for updates</button>';
+    const checks=JSON.parse(Phone.checks()), jaanu=checks.mode==='jaanu';
+    const last=d.seen?'Last update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
+    const items=[
+      ['App notifications',checks.notifications,'Allow alerts and the live timer.',"Phone.openSettings('notifications')"],
+      ['Live timer',checks.live,'Show the ongoing notification.',"Phone.openSettings('live')"],
+      ...(jaanu?[['Finished-call alert',checks.finished,'Allow the finished-call sound.',"Phone.openSettings('finished')"]]:[]),
+      ['Monitoring',checks.monitor,checks.paired?'Keep live updates running.':'Connect with the pairing code.',"Phone.resume()"],
+      ['Battery optimization',checks.battery,'Allow background activity for more reliable updates.',"Phone.openSettings('battery')"],
+      ['Background activity',!checks.restricted,checks.restricted?'Background activity is restricted.':'Android reports no restriction.',"Phone.openSettings('app')"]
+    ];
+    const issues=items.filter(x=>!x[1]), row=([title,ok,note,action])=>`<button class="setting-row" onclick="${action}"><span>${title}<small>${note}</small></span><b class="${ok?'good':'attention'}">${ok?'On':'Review'} ›</b></button>`;
+    const toggle=(key,title,note)=>`<label class="setting-row"><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`;
+    html=heading('Settings','Make Cadence yours');
+    if(issues.length&&!checks.hideChecklistReminder)html+=`<aside class="notice"><div><b>Some settings need attention</b><small>${issues.length} ${issues.length===1?'item':'items'} to review for reliable updates.</small></div><div class="notice-actions"><button onclick="openChecklist()">Review</button><button onclick="Phone.dismissChecklist();draw()">Don’t remind again</button></div></aside>`;
+    html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row" onclick="changeMode('vadu')"><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><b>${!jaanu?'✓':''}</b></button><button class="setting-row" onclick="changeMode('jaanu')"><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><b>${jaanu?'✓':''}</b></button></section>`;
+    html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b>⌄</b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="Phone.pair()"><span>Connection<small>${status}</small></span><b>Connect ›</b></button>${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause ›</b></button>':''}</section>`;
+    html+='<div class="group-title">NOTIFICATIONS</div><section class="settings-group">';
+    if(jaanu){
+      html+=toggle('free','Vadu is free','Alert when Vadu finishes and the portal is idle.')+toggle('begin','Vadu is on a call','When Vadu starts working.')+toggle('stream','Stream ended','Vadu may still be working.')+toggle('reminder','Next-call reminder','Up to five minutes before the next call.')+toggle('plans','Time together','When at least an hour remains before the next known call.')+toggle('goodnight','Goodnight','When the scheduled shift has ended and Vadu is idle.')+toggle('rotation','Rotate messages','Use your chosen messages for finished-call alerts.');
+    }else html+='<div class="setting-copy">Cadence alerts you when a call appears on the PC or work begins. Free-time and romantic alerts are off in Vadu mode.</div>';
+    html+=`<label class="setting-row"><span>Quiet hours<small>Mute call alerts during these hours in this phone’s local time.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label><div class="setting-row quiet-row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div></section>`;
+    if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit ›</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit ›</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit ›</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small><button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()">▶</button></div></section>`;
+    if(!jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{const key=name.toLowerCase();return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i></i>${name}</button>`;}).join('')}</div></section>`;
+    html+='<div class="group-title">APP</div><section class="settings-group"><button class="setting-row" onclick="Phone.updates()"><span>Check for updates</span><b>›</b></button></section>';
+
   }
   if(previous!==html){
     const fresh=document.createElement('main');
@@ -136,6 +133,8 @@ function draw(){
     previous=html;
   }
 }
+function openChecklist(){checklistOpen=true;draw();document.querySelector('details')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
+function changeMode(mode){Phone.setMode(mode);draw();}
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
 function editRotation(){Phone.editRotation();}
 function editStartMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Call-start message',c.startMessage);if(v!==null){Phone.startMessage(v);draw();}}
