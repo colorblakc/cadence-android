@@ -17,7 +17,7 @@
 - On the next call, check the stopwatch and file count. When audio stops, the timer should continue through remaining work. Once the portal clears, expect one finished alert and an idle timer. Calls completed before pairing are not replayed.
 - Tap a bar or row on the timeline on **Overview** and **History** to compare call intervals and gaps in IST. Check **Leaves** against the desktop balance, including the current month’s credit.
 
-Monitoring polls over HTTPS every few seconds and uses battery. Android can delay updates while asleep. Reopen Cadence after a reboot or if the ongoing notification disappears. A stale HUD or disconnected Mac cannot confirm a call finish. The snapshot includes timing history, file counts and leave totals. It excludes transcripts, client names and leave notes.
+Monitoring polls over HTTPS every few seconds and uses battery. Android can delay updates while asleep. Reopen Cadence after a reboot or if the ongoing notification disappears. A stale HUD or disconnected Mac cannot confirm a call finish. The snapshot includes timing history, file counts and leave totals. It includes call names so they can be displayed in Vadu mode. Jaanu mode hides them in the interface, but they are present in the encrypted snapshot on either paired phone. It excludes transcripts and leave notes.
 
 ## Mac publisher
 

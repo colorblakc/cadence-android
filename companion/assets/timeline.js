@@ -30,21 +30,21 @@ function timeline(title, rows) {
     timeZone:'Asia/Kolkata', hour:'numeric', minute:'2-digit', second:'2-digit', hour12:true
   });
   let bars='', list='', detail='', end=0;
-  function add(a,b,gap) {
+  function add(a,b,gap,name) {
     const id = (gap?'gap':'call') + a;
     const selected = id === selectedInterval;
-    const label = gap?'Idle':'On call';
+    const label = gap?'Idle':(Phone.mode()==='vadu' && name?safe(name):'On call');
     const range = time(a)+' – '+(b===now?'Now':time(b));
     const duration = clock(b-a);
     const attrs = `type="button" data-interval="${id}" aria-pressed="${selected}" aria-label="${label}, ${range} IST, ${duration}"`;
     const kind = gap?' gap':'';
     bars += `<button class="segment${kind}" ${attrs} style="flex:${Math.max(1,b-a)}"></button>`;
-    list += `<button class="row${kind}" ${attrs}><span>${gap?'Idle':range}</span><b>${duration}</b></button>`;
+    list += `<button class="row${kind}" ${attrs}><span>${gap?'Idle':(Phone.mode()==='vadu'&&name?safe(name)+'<small>'+range+'</small>':range)}</span><b>${duration}</b></button>`;
     if(selected) detail = `<div class="interval">${label} · ${duration}<small>${precise(a)} – ${precise(b)} IST</small></div>`;
   }
-  for(const [a,b] of rows) {
+  for(const [a,b,name] of rows) {
     if(end && a>end) add(end,a,true);
-    add(a,b,false);
+    add(a,b,false,name);
     end=Math.max(end,b);
   }
   return `<section class="phone-timeline"><h2>${title}</h2>${list?

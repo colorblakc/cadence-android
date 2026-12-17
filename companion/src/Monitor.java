@@ -29,9 +29,33 @@ public class Monitor extends Service {
         manager.createNotificationChannel(new NotificationChannel("live","Live timer",2));
         manager.createNotificationChannel(new NotificationChannel("events","Call and stream updates",3));
         Sounds.channel(this);
+        makeChannel("call-alert", "Call started", new long[]{0,180,120,180,120,350}, false);
+        makeChannel("stream-alert", "Stream ended", new long[]{0,500}, false);
+        makeChannel("reminder-alert", "Next call reminder", new long[]{0,120,120,120}, false);
+        makeChannel("plans-alert", "Time together", new long[]{0,120,100,280}, false);
+        makeChannel("goodnight-alert", "Goodnight", new long[]{0,350,200,120}, false);
+        makeChannel("eta-alert", "ETA from Vadu", new long[]{0,250,130,250,130,500}, true);
         startForeground(1,notification("live","Cadence","Connecting…").setOngoing(true).build());
         worker.scheduleWithFixedDelay(this::poll,0,5,TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(()->Updater.checkInBackground(this),10,15*60,TimeUnit.SECONDS);
+    }
+    void makeChannel(String id,String name,long[] pattern,boolean special){
+        if(manager.getNotificationChannel(id)!=null)return;
+        NotificationChannel channel=new NotificationChannel(id,name,special?NotificationManager.IMPORTANCE_HIGH:NotificationManager.IMPORTANCE_DEFAULT);
+        channel.enableVibration(true);channel.setVibrationPattern(pattern);
+        if(special)channel.setSound(android.net.Uri.parse(Sounds.DEFAULT),Sounds.AUDIO);
+        manager.createNotificationChannel(channel);
+    }
+    String channelFor(String key){
+        switch(key){
+            case "free": return Sounds.channel(this);
+            case "begin": return "call-alert";
+            case "stream": return "stream-alert";
+            case "reminder": return "reminder-alert";
+            case "plans": return "plans-alert";
+            case "goodnight": return "goodnight-alert";
+            default: return "events";
+        }
     }
     public int onStartCommand(Intent i,int flags,int id){return START_STICKY;}
     public void onDestroy(){worker.shutdownNow();super.onDestroy();}
@@ -60,7 +84,7 @@ public class Monitor extends Service {
     void alert(String key,int id,String title,String line){
         boolean free=key.equals("free");
         if(prefs.getString("mode","jaanu").equals("vadu"))return;
-        if(prefs.getBoolean(key,free) && !inQuietHours()) manager.notify(id,notification(free?Sounds.channel(this):"events",title,line)
+        if(prefs.getBoolean(key,free) && !inQuietHours()) manager.notify(id,notification(channelFor(key),title,line)
             .setAutoCancel(true).build());
     }
     String finishedTitle(){
@@ -69,6 +93,18 @@ public class Monitor extends Service {
         int index=Math.floorMod(prefs.getInt("rotationIndex",0),messages.length);
         prefs.edit().putInt("rotationIndex",index+1).apply();
         return messages[index];
+    }
+    static String etaDetail(JSONObject eta){
+        String label=eta.optString("label", "Estimate unavailable");
+        long at=eta.optLong("at"), hour=3600000L;
+        switch(label){
+            case "<1 hour": return label+" · by "+time(at+hour);
+            case "1–2 hours": return label+" · "+time(at+hour)+" – "+time(at+2*hour);
+            case "2–3 hours": return label+" · "+time(at+2*hour)+" – "+time(at+3*hour);
+            case "3–4 hours": return label+" · "+time(at+3*hour)+" – "+time(at+4*hour);
+            case "4+ hours": return label+" · after "+time(at+4*hour);
+            default: return label;
+        }
     }
     void poll(){
         HttpURLConnection c=null;
@@ -97,6 +133,17 @@ public class Monitor extends Service {
         long start=d.optLong("start"), finish=d.optLong("finished");
         prefs.edit().putString("data",d.toString()).putString("status",online?"Live":"HUD offline").apply();
         if(!online){offline("HUD offline");return;}
+        JSONObject eta=d.optJSONObject("eta"), prior=old.optJSONObject("eta");
+        long etaAt=eta==null?0:eta.optLong("at"), lastEta=prefs.getLong("lastManualEta",0);
+        if(etaAt>0){
+            boolean initial=!prefs.getBoolean("etaBaseline",false);
+            prefs.edit().putBoolean("etaBaseline",true).putLong("lastManualEta",Math.max(lastEta,etaAt)).apply();
+            if(!initial && etaAt>lastEta && etaAt>(prior==null?0:prior.optLong("at"))
+                    && System.currentTimeMillis()-etaAt<120000 && !inQuietHours()
+                    && prefs.getString("mode","jaanu").equals("jaanu"))
+                manager.notify(10,notification("eta-alert","Vadu sent an estimate",etaDetail(eta))
+                    .setAutoCancel(true).build());
+        } else if(!prefs.getBoolean("etaBaseline",false))prefs.edit().putBoolean("etaBaseline",true).apply();
         if(old.has("finished") && finish>old.optLong("finished") && start==0
                 && System.currentTimeMillis()-finish<120000)
             alert("free",2,finishedTitle(),"Portal idle since "+time(finish)+" · "+detail(d));
@@ -111,9 +158,9 @@ public class Monitor extends Service {
             if(old.optBoolean("online") && !inQuietHours()){
                 if(next>System.currentTimeMillis() && next!=oldNext && prefs.getLong("vaduNext",0)!=next){
                     prefs.edit().putLong("vaduNext",next).apply();
-                    manager.notify(9,notification("events","Call on PC","Scheduled for "+time(next)).setAutoCancel(true).build());
+                    manager.notify(9,notification("call-alert","Call on PC","Scheduled for "+time(next)).setAutoCancel(true).build());
                 }else if(start>0 && start!=oldStart && !(oldNext>0 && Math.abs(start-oldNext)<30*60000L)){
-                    manager.notify(9,notification("events","Call on PC","Work has started.").setAutoCancel(true).build());
+                    manager.notify(9,notification("call-alert","Call on PC","Work has started.").setAutoCancel(true).build());
                 }
             }
         }

@@ -1,6 +1,7 @@
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
 let tab=0, previous='', checklistOpen=false, settingsPage='';
 const day=86400000;
+const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
 const time=t=>ist(t,{hour:'numeric',minute:'2-digit',hour12:true});
 const shift=t=>Math.floor((t+1800000)/day);
@@ -60,7 +61,7 @@ function draw(){
   const calls=(d.calls||[]).slice().reverse(),today=shift(now);
   if(start){
     const row=calls.find(r=>r[0]<=start+1000&&r[1]>=start);
-    if(row)row[1]=now;else calls.push([start,now]);
+    if(row)row[1]=now;else calls.push([start,now,d.callName||'']);
   }
   const rows=k=>calls.filter(r=>shift(r[0])===k);
   let html='';
@@ -76,8 +77,14 @@ function draw(){
       html+=card('work',start?(d.ended?'Stream ended · Finishing up':d.ended===false?'Streaming':'On call'):'Idle time',
         clock(now-(start||d.idle)),start?files:(next?'Free until '+time(next)+' IST':'No next call shown'));
       if(start&&d.ended)html+=card('tat','Estimated work left',Math.ceil(d.low/60)+'–'+Math.ceil(d.high/60)+'<small>min</small>','Finish around '+time(now+d.low*1000)+' – '+time(now+d.high*1000)+' IST');
-      if(next)html+=card('tat',start?'Next call in':'Free for',clock(next-now),'Next call · '+date(next)+' · '+time(next)+' IST');
+      if(next)html+=card('tat',start?'Next call in':'Free for',clock(next-now),(Phone.mode()==='vadu'&&d.callName?safe(d.callName)+' · ':'Next call · ')+date(next)+' · '+time(next)+' IST');
       else if(start)html+='<div class="row">Next call <b>No time shown</b></div>';
+    }
+    if(live && Phone.mode()==='jaanu' && d.longEvent && (start||next))html+='<section><h2>Long event</h2><small>Vadu may need 2–3 hours or longer before Vadu is free. This is an estimate.</small></section>';
+    if(live && Phone.mode()==='jaanu' && d.eta && d.eta.label && now-d.eta.at<12*3600000 && (start || !d.finished || d.finished<d.eta.at)){
+      const hrs={'<1 hour':[0,1],'1–2 hours':[1,2],'2–3 hours':[2,3],'3–4 hours':[3,4],'4+ hours':[4,0]}[d.eta.label];
+      const estimate=hrs?(hrs[0]===0?'By '+time(d.eta.at+hrs[1]*3600000):hrs[1]?time(d.eta.at+hrs[0]*3600000)+' – '+time(d.eta.at+hrs[1]*3600000):'After '+time(d.eta.at+hrs[0]*3600000))+' IST':'';
+      html+='<section><h2>Message from Vadu</h2><small>Estimated time until free · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
     }
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){

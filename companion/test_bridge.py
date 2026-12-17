@@ -44,6 +44,29 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(first['finished'], later['finished'])
         self.assertEqual(first['idle'], later['idle'])
 
+    def test_eta_endpoint_and_snapshot(self):
+        request = Mock(path='/api/eta')
+        request.read_body.return_value = {'duration': '2–3 hours'}
+        with patch.object(server, 'read_data', return_value=self.data), \
+             patch.object(server, 'write_data') as save, \
+             patch.object(server.time, 'time', return_value=self.now / 1000):
+            server.Handler.do_POST(request)
+            save.assert_called_once()
+        self.assertEqual(bridge.snapshot(self.data, self.now)['eta'],
+                         {'at': self.now, 'label': '2–3 hours'})
+        request.read_body.return_value = {'duration': 'untrusted'}
+        with patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            save.assert_not_called()
+
+    def test_call_information_only_on_fresh_heartbeat(self):
+        state = self.heartbeat(callName='Example call', longEvent=True)
+        self.assertEqual(state['callName'], 'Example call')
+        self.assertTrue(state['longEvent'])
+        stale = bridge.snapshot(self.data, self.now + 60000)
+        self.assertNotIn('callName', stale)
+        self.assertNotIn('longEvent', stale)
+
     def test_reconnect_is_not_a_finish(self):
         self.heartbeat(self.now)
         self.now += 60000
@@ -68,13 +91,14 @@ class CompanionTests(unittest.TestCase):
 
     def test_group_sets_at_five_am_ist_without_private_fields(self):
         boundary = int(dt.datetime(2026, 12, 18, 5, tzinfo=bridge.IST).timestamp()*1000)
-        self.data['history'] = [dict(ws='secret', company='secret', audioSec=5,
+        self.data['history'] = [dict(ws='private-workspace', company='Example Company', audioSec=5,
                                      start=boundary+i, end=boundary+i+5000)
                                 for i in (-20000, -10000, 0)]
         state = self.heartbeat(portalIdle=True, notes='secret')
-        self.assertNotIn('secret', json.dumps(state))
-        self.assertEqual(state['calls'], [(boundary, boundary+5000),
-                                          (boundary-20000, boundary-5000)])
+        self.assertNotIn('private-workspace', json.dumps(state))
+        self.assertNotIn('notes', json.dumps(state))
+        self.assertEqual(state['calls'], [(boundary, boundary+5000, 'Example Company'),
+                                          (boundary-20000, boundary-5000, 'Example Company')])
 
     def test_leave_credit_on_first_not_contract_day(self):
         ledger = dict(profile=dict(contractStart='2026-09-20', annualPaidLeave=18),

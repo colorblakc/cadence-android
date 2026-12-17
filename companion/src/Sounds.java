@@ -20,6 +20,7 @@ final class Sounds {
         if(manager.getNotificationChannel(id)==null){
             NotificationChannel c=new NotificationChannel(id,"Portal idle",NotificationManager.IMPORTANCE_HIGH);
             c.enableVibration(true);
+            c.setVibrationPattern(new long[]{0,300,150,300});
             c.setSound(Uri.parse(p.getString("sound",DEFAULT)),AUDIO);
             manager.createNotificationChannel(c);
         }

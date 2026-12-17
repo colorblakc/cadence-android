@@ -42,12 +42,18 @@ def snapshot(data, now):
         day = (local(start)-dt.timedelta(hours=5)).date()
         key = (day, r.get('ws') or r.get('ticker') or start)
         end = int(r.get('end') or start + 1000*r.get('workSec', 0))
-        a, b = calls.get(key, (start, end))
-        calls[key] = min(a, start), max(b, end)
+        name = ' · '.join(str(r.get(k) or '').strip() for k in ('ticker', 'company', 'event') if r.get(k))[:240]
+        a, b, old_name = calls.get(key, (start, end, name))
+        calls[key] = min(a, start), max(b, end), old_name or name
     result = dict(seen=seen, finished=data.get("finished", 0), online=online, calls=sorted(calls.values(), reverse=True),
                   leave=leave(data.get('ledger', {}), local(now).date().isoformat()),
                   shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
+    eta = data.get('eta')
+    if isinstance(eta, dict) and isinstance(eta.get('at'), (int, float)) and isinstance(eta.get('label'), str):
+        result['eta'] = {'at': eta['at'], 'label': eta['label'][:50]}
     if online:
+        if isinstance(p.get('callName'), str): result['callName'] = p['callName'][:240]
+        if isinstance(p.get('longEvent'), bool): result['longEvent'] = p['longEvent']
         for key in ('start', 'idle', 'next', 'left', 'mine', 'ended', 'low', 'high'):
             value = p.get(key)
             if isinstance(value, (int, float)):
