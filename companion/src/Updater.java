@@ -76,32 +76,38 @@ final class Updater {
                     if(manual)message(a,"Cadence is up to date");
                     return;
                 }
+                postUpdateNotification(a.getApplicationContext(),code);
                 a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())showDialog(a,code);});
             }catch(Exception e){if(manual)message(a,"Could not check for updates right now");}
         });
     }
-    static void checkInBackground(Context c){
+    private static void postUpdateNotification(Context app,int code){
+        SharedPreferences p=app.getSharedPreferences("live",0);
+        if(p.getInt("updateNotified",0)>=code)return;
+        NotificationManager nm=app.getSystemService(NotificationManager.class);
+        String channel="app_updates_alerts";
+        nm.createNotificationChannel(new NotificationChannel(channel,"App update alerts",NotificationManager.IMPORTANCE_HIGH));
+        if(!nm.areNotificationsEnabled() || nm.getNotificationChannel(channel).getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+        if(android.os.Build.VERSION.SDK_INT>=33 && app.checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=PackageManager.PERMISSION_GRANTED)return;
+        Intent intent=new Intent(app,Main.class).putExtra("update",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent open=PendingIntent.getActivity(app,21,intent,PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        nm.notify(21,new Notification.Builder(app,channel).setSmallIcon(R.drawable.mark)
+            .setContentTitle("A Cadence update is ready").setContentText("Tap to see what’s new and update.")
+            .setPriority(Notification.PRIORITY_HIGH).setContentIntent(open).setAutoCancel(true).build());
+        p.edit().putInt("updateNotified",code).apply();
+    }
+    static void checkInBackground(Context c){checkInBackground(c,null);}
+    static void checkInBackground(Context c,Runnable done){
         Context app=c.getApplicationContext();
         worker.execute(()->{
-            SharedPreferences p=app.getSharedPreferences("live",0);
-            long now=System.currentTimeMillis();
-            if(now-p.getLong("updateChecked",0)<6*60*60*1000L)return;
             try{
+                SharedPreferences p=app.getSharedPreferences("live",0);
+                long now=System.currentTimeMillis();
+                if(now-p.getLong("updateChecked",0)<15*60*1000L)return;
                 int code=latestCode();
-                if(code<=installed(app) || p.getInt("updateNotified",0)>=code){
-                    p.edit().putLong("updateChecked",now).apply();
-                    return;
-                }
-                NotificationManager nm=app.getSystemService(NotificationManager.class);
-                nm.createNotificationChannel(new NotificationChannel("updates","App updates",NotificationManager.IMPORTANCE_DEFAULT));
-                if(!nm.areNotificationsEnabled() || nm.getNotificationChannel("updates").getImportance()==NotificationManager.IMPORTANCE_NONE)return;
-                Intent intent=new Intent(app,Main.class).putExtra("update",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                PendingIntent open=PendingIntent.getActivity(app,21,intent,PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                nm.notify(21,new Notification.Builder(app,"updates").setSmallIcon(R.drawable.mark)
-                    .setContentTitle("A Cadence update is ready").setContentText("Tap to see what’s new and update.")
-                    .setContentIntent(open).setAutoCancel(true).build());
-                p.edit().putInt("updateNotified",code).putLong("updateChecked",now).apply();
-            }catch(Exception ignored){}
+                if(code>installed(app))postUpdateNotification(app,code);
+                p.edit().putLong("updateChecked",now).apply();
+            }catch(Exception ignored){}finally{if(done!=null)done.run();}
         });
     }
     private static int dp(Activity a,int n){return (int)(n*a.getResources().getDisplayMetrics().density+.5f);}

@@ -65,6 +65,7 @@ public class Main extends Activity {
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
         Updater.cleanupInstalled(this);
+        UpdateJob.schedule(this);
         Updater.check(this,false);
         if(prefs.getBoolean("run",false)) start();
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
