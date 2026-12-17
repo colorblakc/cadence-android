@@ -16,6 +16,11 @@ public class Main extends Activity {
     public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs=getSharedPreferences("live",0);
+        if(!prefs.contains("mode")){
+            String maker=android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
+            if(maker.contains("nothing"))prefs.edit().putString("mode","vadu").apply();
+            else if(maker.contains("motorola"))prefs.edit().putString("mode","jaanu").apply();
+        }
         page=new WebView(this);
         page.setVerticalScrollBarEnabled(false);
         page.setHorizontalScrollBarEnabled(false);
