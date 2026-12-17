@@ -57,6 +57,11 @@ public class Main extends Activity {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
     }
+    @Override public void onBackPressed(){
+        page.evaluateJavascript("(typeof settingsPage !== 'undefined' && settingsPage) ? (settingsNavigate(''), true) : false", result->{
+            if(!"true".equals(result))super.onBackPressed();
+        });
+    }
     protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
         setIntent(intent);
@@ -154,6 +159,10 @@ public class Main extends Activity {
     }
     @JavascriptInterface public void dismissChecklist(){prefs.edit().putBoolean("hideChecklistReminder",true).apply();}
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
+    @JavascriptInterface public String jaanuTheme(){return prefs.getString("jaanuTheme","rainbow");}
+    @JavascriptInterface public void applyJaanuTheme(String value){
+        if(value.matches("rainbow|dreams|lavender|cucumber"))prefs.edit().putString("jaanuTheme",value).apply();
+    }
     @JavascriptInterface public String theme(){return prefs.getString("theme","spectrum");}
     @JavascriptInterface public void applyTheme(String value){
         if(value.matches("spectrum|aurora|ember|lagoon"))prefs.edit().putString("theme",value).apply();

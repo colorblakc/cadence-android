@@ -1,5 +1,5 @@
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
-let tab=0, previous='', checklistOpen=false;
+let tab=0, previous='', checklistOpen=false, settingsPage='';
 const day=86400000;
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
 const time=t=>ist(t,{hour:'numeric',minute:'2-digit',hour12:true});
@@ -53,6 +53,7 @@ function draw(){
   now=Date.now();
   document.documentElement.dataset.theme=Phone.theme();
   document.documentElement.dataset.mode=Phone.mode();
+  document.documentElement.dataset.pastel=Phone.jaanuTheme();
   const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
   const start=live&&d.start, next=live&&d.next>now?d.next:0;
   const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
@@ -122,8 +123,21 @@ function draw(){
     }else html+='<div class="setting-copy">Cadence alerts you when a call appears on the PC or work begins. Free-time and romantic alerts are off in Vadu mode.</div>';
     html+=`<label class="setting-row"><span>Quiet hours<small>Mute call alerts during these hours in this phone’s local time.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label><div class="setting-row quiet-row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div></section>`;
     if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit ›</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit ›</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit ›</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small><button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()">▶</button></div></section>`;
+    if(jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="pastel-palette">${[['rainbow','Pastel Rainbow Fantasy'],['dreams','Pastel Dreams'],['lavender','Lavender Dream'],['cucumber','Cucumber Crush']].map(([key,name])=>`<button class="pastel-choice" data-palette="${key}" aria-pressed="${Phone.jaanuTheme()===key}" onclick="changePastel(this.dataset.palette)"><span class="palette-preview"></span><span>${name}</span><b>${Phone.jaanuTheme()===key?'✓':''}</b></button>`).join('')}</div></section>`;
     if(!jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{const key=name.toLowerCase();return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i></i>${name}</button>`;}).join('')}</div></section>`;
     html+='<div class="group-title">APP</div><section class="settings-group"><button class="setting-row" onclick="Phone.updates()"><span>Check for updates</span><b>›</b></button></section>';
+    const fragment=document.createElement('div');fragment.innerHTML=html;
+    const groups={};fragment.querySelectorAll('.group-title').forEach(title=>{groups[title.textContent]=title.nextElementSibling.outerHTML;});
+    const notice=fragment.querySelector('.notice')?.outerHTML||'';
+    const nav=[['YOUR MODE','Mode','◉','#a98ad4'],['CONNECTION','Connection & notifications','⌁','#70a4e8'],['NOTIFICATIONS','Notifications','●','#ec8eaa'],...(jaanu?[['PERSONAL TOUCHES','Personal touches','♥','#df9ab7']]:[]),['APPEARANCE','Appearance','◐','#bea6e8'],['APP','About & updates','↻','#93b5ac']];
+    if(!settingsPage){
+      const menu=([key,name,icon,color])=>`<button class="setting-row menu-row" onclick="settingsNavigate('${key}')"><span><i class="settings-icon" style="--icon:${color}">${icon}</i>${name}</span><b>›</b></button>`;
+      html=heading('Settings','')+notice+`<section class="settings-group settings-menu">${nav.slice(0,2).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(2,5).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(5).map(menu).join('')}</section>`;
+    }else{
+      const found=nav.find(x=>x[0]===settingsPage);
+      if(!found){settingsPage='';return draw();}
+      html=`<div class="settings-nav"><button onclick="settingsNavigate('')">‹ Settings</button><b>${found[1]}</b><span></span></div>`+(settingsPage==='CONNECTION'?notice:'')+`<div class="group-title">${found[1].toUpperCase()}</div>`+(groups[settingsPage]||'');
+    }
 
   }
   if(previous!==html){
@@ -133,8 +147,10 @@ function draw(){
     previous=html;
   }
 }
-function openChecklist(){checklistOpen=true;draw();document.querySelector('details')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
+function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('details')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
+function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
 function changeMode(mode){Phone.setMode(mode);draw();}
+function changePastel(name){Phone.applyJaanuTheme(name);draw();}
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
 function editRotation(){Phone.editRotation();}
 function editStartMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Call-start message',c.startMessage);if(v!==null){Phone.startMessage(v);draw();}}
