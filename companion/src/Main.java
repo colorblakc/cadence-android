@@ -256,7 +256,7 @@ public class Main extends Activity {
     @JavascriptInterface public void setGradients(boolean enabled){SharedPreferences.Editor e=prefs.edit().putBoolean("jaanuGradients",enabled);
         if(!enabled)e.remove("jaanuClassic");
         e.apply();}
-    @JavascriptInterface public String jaanuTheme(){return prefs.getString("jaanuTheme","rainbow");}
+    @JavascriptInterface public String jaanuTheme(){return prefs.getString("jaanuTheme","lavender");}
     @JavascriptInterface public void applyJaanuTheme(String value){
         if(value.matches("rainbow|dreams|lavender|cucumber"))prefs.edit().putString("jaanuTheme",value).apply();
     }

@@ -124,7 +124,7 @@ final class Updater {
         boolean jaanu="jaanu".equals(prefs.getString("mode","jaanu"));
         boolean gradient=!jaanu || prefs.getBoolean("jaanuGradients",false);
         String theme=jaanu && gradient && !prefs.getString("jaanuClassic","").isEmpty()
-            ?prefs.getString("jaanuClassic",""):jaanu?prefs.getString("jaanuTheme","rainbow"):prefs.getString("theme","spectrum");
+            ?prefs.getString("jaanuClassic",""):jaanu?prefs.getString("jaanuTheme","lavender"):prefs.getString("theme","spectrum");
         int accent,highlight;
         switch(theme){
             case "aurora": accent=0xffc98bff;highlight=0xffecc8ff;break;
