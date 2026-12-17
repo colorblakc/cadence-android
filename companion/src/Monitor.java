@@ -25,7 +25,12 @@ public class Monitor extends Service {
             case "working": pose="side"; break;
             case "finishing": pose="tilt"; break;
             case "upcoming": pose="top"; break;
-            case "message": pose="closeup"; break;
+            case "message": pose="booth_heart"; break;
+            case "surprised": pose="booth_surprised"; break;
+            case "worried": pose="booth_worried"; break;
+            case "thought": pose="booth_thought"; break;
+            case "soft": pose="booth_soft"; break;
+            case "question": pose="booth_question"; break;
             case "offline": pose="half"; break;
             case "idle": pose="bottom"; break;
             default: pose="corner";
@@ -40,12 +45,13 @@ public class Monitor extends Service {
                 JSONObject d=new JSONObject(prefs.getString("data","{}"));
                 state=!"Live".equals(prefs.getString("status",""))?"offline":d.optLong("start")>0?(d.optBoolean("ended")?"finishing":"working"):d.optLong("next")>System.currentTimeMillis()?"upcoming":"idle";
             }catch(Exception ignored){state="offline";}
-        }else if(channel.contains("eta-"))state="message";
-        else if(channel.contains("free-"))state="idle";
-        else if(channel.contains("begin"))state="working";
-        else if(channel.contains("stream"))state="finishing";
-        else if(channel.contains("reminder"))state="upcoming";
-        else if(channel.contains("goodnight"))state="offline";
+        }else if(channel.startsWith("eta-"))state="message";
+        else if(channel.startsWith("event-begin-"))state="surprised";
+        else if(channel.startsWith("event-stream-"))state="worried";
+        else if(channel.startsWith("event-reminder-"))state="thought";
+        else if(channel.startsWith("event-plans-"))state="message";
+        else if(channel.startsWith("event-goodnight-"))state="soft";
+        else if(channel.startsWith("free"))state="message";
         return new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark)
             .setLargeIcon(android.graphics.BitmapFactory.decodeResource(getResources(),avatarResource(this,state)))
             .setContentIntent(open(this)).setContentTitle(title).setContentText(line)

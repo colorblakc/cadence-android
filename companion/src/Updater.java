@@ -92,6 +92,7 @@ final class Updater {
         Intent intent=new Intent(app,Main.class).putExtra("update",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent open=PendingIntent.getActivity(app,21,intent,PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         nm.notify(21,new Notification.Builder(app,channel).setSmallIcon(R.drawable.mark)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(app.getResources(),Monitor.avatarResource(app,"surprised")))
             .setContentTitle("A Cadence update is ready").setContentText("Tap to see what’s new and update.")
             .setPriority(Notification.PRIORITY_HIGH).setContentIntent(open).setAutoCancel(true).build());
         p.edit().putInt("updateNotified",code).apply();
