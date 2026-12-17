@@ -141,7 +141,7 @@ public class Monitor extends Service {
             if(!initial && etaAt>lastEta && etaAt>(prior==null?0:prior.optLong("at"))
                     && System.currentTimeMillis()-etaAt<120000 && !inQuietHours()
                     && prefs.getString("mode","jaanu").equals("jaanu"))
-                manager.notify(10,notification("eta-alert","Vadu sent an estimate",etaDetail(eta))
+                manager.notify(10,notification("eta-alert",eta.optString("name", "baby mashooka")+" ❤️","Vadu will be free in about "+etaDetail(eta))
                     .setAutoCancel(true).build());
         } else if(!prefs.getBoolean("etaBaseline",false))prefs.edit().putBoolean("etaBaseline",true).apply();
         if(old.has("finished") && finish>old.optLong("finished") && start==0

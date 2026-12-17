@@ -84,7 +84,7 @@ function draw(){
     if(live && Phone.mode()==='jaanu' && d.eta && d.eta.label && now-d.eta.at<12*3600000 && (start || !d.finished || d.finished<d.eta.at)){
       const hrs={'<1 hour':[0,1],'1–2 hours':[1,2],'2–3 hours':[2,3],'3–4 hours':[3,4],'4+ hours':[4,0]}[d.eta.label];
       const estimate=hrs?(hrs[0]===0?'By '+time(d.eta.at+hrs[1]*3600000):hrs[1]?time(d.eta.at+hrs[0]*3600000)+' – '+time(d.eta.at+hrs[1]*3600000):'After '+time(d.eta.at+hrs[0]*3600000))+' IST':'';
-      html+='<section><h2>Message from Vadu</h2><small>Estimated time until free · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
+      html+='<section><h2>'+safe(d.eta.name||'baby mashooka')+' ❤️</h2><small>Vadu will be free in about '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
     }
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
@@ -137,14 +137,17 @@ function draw(){
     const groups={};fragment.querySelectorAll('.group-title').forEach(title=>{groups[title.textContent]=title.nextElementSibling.outerHTML;});
     const notice=fragment.querySelector('.notice')?.outerHTML||'';
     const nav=[['YOUR MODE','Mode','◉','#a98ad4'],['CONNECTION','Connection & notifications','⌁','#70a4e8'],['NOTIFICATIONS','Notifications','●','#ec8eaa'],...(jaanu?[['PERSONAL TOUCHES','Personal touches','♥','#df9ab7']]:[]),['APPEARANCE','Appearance','◐','#bea6e8'],['APP','About & updates','↻','#93b5ac']];
-    if(!settingsPage){
-      const menu=([key,name,icon,color])=>`<button class="setting-row menu-row" onclick="settingsNavigate('${key}')"><span><i class="settings-icon" style="--icon:${color}">${icon}</i>${name}</span><b>›</b></button>`;
-      html=heading('Settings','')+notice+`<section class="settings-group settings-menu">${nav.slice(0,2).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(2,5).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(5).map(menu).join('')}</section>`;
-    }else{
-      const found=nav.find(x=>x[0]===settingsPage);
-      if(!found){settingsPage='';return draw();}
-      html=`<div class="settings-nav"><button onclick="settingsNavigate('')">‹ Settings</button><b>${found[1]}</b><span></span></div>`+(settingsPage==='CONNECTION'?notice:'')+`<div class="group-title">${found[1].toUpperCase()}</div>`+(groups[settingsPage]||'');
-    }
+    const icons={
+      'YOUR MODE':'<circle cx="12" cy="8" r="3.2"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/>',
+      'CONNECTION':'<path d="M4 9a12 12 0 0 1 16 0M7 12a7 7 0 0 1 10 0M10 15a3 3 0 0 1 4 0"/><circle cx="12" cy="19" r="1"/>',
+      'NOTIFICATIONS':'<path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 20h4"/>',
+      'PERSONAL TOUCHES':'<path d="M12 20S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 11-9 11z"/>',
+      'APPEARANCE':'<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z"/>',
+      'APP':'<path d="M19 8a8 8 0 1 0 1 5M19 3v5h-5"/>'
+    };
+    const menu=([key,name,icon,color])=>`<details class="settings-disclosure" ${settingsPage===key?'open':''} ontoggle="if(this.open && settingsPage!=='${key}'){settingsPage='${key}';draw()}else if(!this.open && settingsPage==='${key}'){settingsPage='';draw()}"><summary class="setting-row menu-row"><span><i class="settings-icon" style="--icon:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg></i>${name}</span><b>⌄</b></summary><div class="disclosure-content">${groups[key]||''}</div></details>`;
+    html=heading('Settings','')+notice+`<section class="settings-group settings-menu">${nav.slice(0,2).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(2,5).map(menu).join('')}</section>`+(nav.length>5?`<section class="settings-group settings-menu">${nav.slice(5).map(menu).join('')}</section>`:'');
+
 
   }
   if(previous!==html){
@@ -154,7 +157,7 @@ function draw(){
     previous=html;
   }
 }
-function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('details')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
+function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
 function changeMode(mode){Phone.setMode(mode);draw();}
 function changePastel(name){Phone.applyJaanuTheme(name);draw();}

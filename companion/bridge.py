@@ -50,7 +50,7 @@ def snapshot(data, now):
                   shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
     eta = data.get('eta')
     if isinstance(eta, dict) and isinstance(eta.get('at'), (int, float)) and isinstance(eta.get('label'), str):
-        result['eta'] = {'at': eta['at'], 'label': eta['label'][:50]}
+        result['eta'] = {'at': eta['at'], 'label': eta['label'][:50], 'name': str(eta.get('name', 'baby mashooka'))[:30]}
     if online:
         if isinstance(p.get('callName'), str): result['callName'] = p['callName'][:240]
         if isinstance(p.get('longEvent'), bool): result['longEvent'] = p['longEvent']
