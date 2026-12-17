@@ -94,6 +94,22 @@ public class Monitor extends Service {
         prefs.edit().putInt("rotationIndex",index+1).apply();
         return messages[index];
     }
+    static String etaGreeting(String name){
+        switch(name){
+            case "baby mashooka": return "Baby mashooka 🥰";
+            case "my dalring": return "My dalring 💗";
+            case "Babdie": return "Babdie 🫶";
+            case "Babloo baal": return "Babloo baal 🥹";
+            case "Shonu darling": return "Shonu darling 💕";
+            default: return name;
+        }
+    }
+    static String etaMessage(JSONObject eta){
+        String message=eta.optString("message","").trim();
+        if(!message.isEmpty())return message;
+        String label=eta.optString("label","");
+        return label.equals("<1 hour") || label.equals("1–2 hours") ? "I’ll be there soon 🫶" : "Sorry bacchu, it might take a bit of time 🥺";
+    }
     static String etaDetail(JSONObject eta){
         String label=eta.optString("label", "Estimate unavailable");
         long at=eta.optLong("at"), hour=3600000L;
@@ -141,7 +157,7 @@ public class Monitor extends Service {
             if(!initial && etaAt>lastEta && etaAt>(prior==null?0:prior.optLong("at"))
                     && System.currentTimeMillis()-etaAt<120000 && !inQuietHours()
                     && prefs.getString("mode","jaanu").equals("jaanu"))
-                manager.notify(10,notification("eta-alert",eta.optString("name", "baby mashooka")+" ❤️","Vadu will be free in about "+etaDetail(eta))
+                manager.notify(10,notification("eta-alert",etaGreeting(eta.optString("name", "baby mashooka")),etaMessage(eta)+" · "+etaDetail(eta))
                     .setAutoCancel(true).build());
         } else if(!prefs.getBoolean("etaBaseline",false))prefs.edit().putBoolean("etaBaseline",true).apply();
         if(old.has("finished") && finish>old.optLong("finished") && start==0

@@ -3,6 +3,7 @@ let tab=0, previous='', checklistOpen=false, settingsPage='';
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
+const etaGreeting=name=>({'baby mashooka':'Baby mashooka 🥰','my dalring':'My dalring 💗','Babdie':'Babdie 🫶','Babloo baal':'Babloo baal 🥹','Shonu darling':'Shonu darling 💕'}[name]||name||'Baby mashooka 🥰');
 const time=t=>ist(t,{hour:'numeric',minute:'2-digit',hour12:true});
 const shift=t=>Math.floor((t+1800000)/day);
 const date=t=>ist(t,{weekday:'short',day:'numeric',month:'short'});
@@ -84,7 +85,8 @@ function draw(){
     if(live && Phone.mode()==='jaanu' && d.eta && d.eta.label && now-d.eta.at<12*3600000 && (start || !d.finished || d.finished<d.eta.at)){
       const hrs={'<1 hour':[0,1],'1–2 hours':[1,2],'2–3 hours':[2,3],'3–4 hours':[3,4],'4+ hours':[4,0]}[d.eta.label];
       const estimate=hrs?(hrs[0]===0?'By '+time(d.eta.at+hrs[1]*3600000):hrs[1]?time(d.eta.at+hrs[0]*3600000)+' – '+time(d.eta.at+hrs[1]*3600000):'After '+time(d.eta.at+hrs[0]*3600000))+' IST':'';
-      html+='<section><h2>'+safe(d.eta.name||'baby mashooka')+' ❤️</h2><small>Vadu will be free in about '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
+      const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
+      html+='<section><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
     }
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){

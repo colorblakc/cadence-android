@@ -151,11 +151,14 @@ class Handler(SimpleHTTPRequestHandler):
             if duration not in ("<1 hour", "1–2 hours", "2–3 hours", "3–4 hours", "4+ hours"):
                 return self.send_json({"error": "invalid duration"}, 400)
             name = body.get("name", "baby mashooka")
-            if name not in ("baby mashooka", "my dalring", "Babdie", "Babloo baal", "Shonu darling"):
+            message = body.get("message", "")
+            if (not isinstance(name, str) or not name.strip() or len(name) > 60
+                    or not isinstance(message, str) or len(message) > 160
+                    or any(ord(ch) < 32 or ch in "<>" for ch in name + message)):
                 return self.send_json({"error": "invalid message"}, 400)
             with LOCK:
                 data = read_data()
-                data["eta"] = {"label": duration, "name": name, "at": int(time.time() * 1000)}
+                data["eta"] = {"label": duration, "name": name.strip(), "message": message.strip(), "at": int(time.time() * 1000)}
                 write_data(data)
             return self.send_json({"ok": True})
         if self.path.startswith("/api/history"):

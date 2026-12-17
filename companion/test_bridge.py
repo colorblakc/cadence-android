@@ -46,14 +46,14 @@ class CompanionTests(unittest.TestCase):
 
     def test_eta_endpoint_and_snapshot(self):
         request = Mock(path='/api/eta')
-        request.read_body.return_value = {'duration': '2–3 hours', 'name': 'my dalring'}
+        request.read_body.return_value = {'duration': '2–3 hours', 'name': 'My sunshine 💗', 'message': 'Nearly there 🫶'}
         with patch.object(server, 'read_data', return_value=self.data), \
              patch.object(server, 'write_data') as save, \
              patch.object(server.time, 'time', return_value=self.now / 1000):
             server.Handler.do_POST(request)
             save.assert_called_once()
         self.assertEqual(bridge.snapshot(self.data, self.now)['eta'],
-                         {'at': self.now, 'label': '2–3 hours', 'name': 'my dalring'})
+                         {'at': self.now, 'label': '2–3 hours', 'name': 'My sunshine 💗', 'message': 'Nearly there 🫶'})
         request.read_body.return_value = {'duration': '2–3 hours', 'name': '<script>'}
         with patch.object(server, 'write_data') as save:
             server.Handler.do_POST(request)
