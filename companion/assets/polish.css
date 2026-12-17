@@ -92,3 +92,4 @@ input.time-input{appearance:auto;width:auto;height:auto;background:#252932;borde
 /* Android WebView otherwise paints a rectangular blue tap highlight on summary rows. */
 *,*::before,*::after{-webkit-tap-highlight-color:transparent}
 summary:focus:not(:focus-visible){outline:none}
+.reply-box>small{display:block;margin:8px 0 14px}.reply-box>button{margin:8px 0}.reply-presets{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:16px 0}.reply-presets::-webkit-scrollbar{display:none}.reply-presets button{flex:none;max-width:230px;white-space:normal;padding:10px 14px;border:1px solid var(--line-2);border-radius:16px;background:var(--surface);color:var(--text);font:inherit;text-align:left}.reply-box textarea{display:block;width:100%;min-height:88px;resize:vertical;margin-top:8px;padding:12px;border:1px solid var(--line-2);border-radius:12px;background:#242833;color:var(--text);font:inherit}.reply-box label{display:block;margin-top:16px}

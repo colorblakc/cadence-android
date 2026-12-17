@@ -221,6 +221,32 @@ public class Main extends Activity {
             finally{if(conn!=null)conn.disconnect();}
         });
     }
+    @JavascriptInterface public String replyStatus(){return prefs.getString("replyStatus","");}
+    @JavascriptInterface public void sendReply(String text){
+        if(!"jaanu".equals(mode()))return;
+        String value=text.trim(), code=prefs.getString("code","");
+        if(value.isEmpty() || value.codePointCount(0,value.length())>160 || code.isEmpty()){
+            prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();return;
+        }
+        prefs.edit().putString("replyStatus","Sending…").apply();
+        leaveWorker.execute(()->{
+            HttpURLConnection conn=null;
+            try{
+                JSONObject payload=new JSONObject().put("id",UUID.randomUUID().toString()).put("text",value).put("at",System.currentTimeMillis());
+                byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
+                Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+                aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
+                JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
+                conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/replies").openConnection();
+                conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
+                conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
+                try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
+                if(conn.getResponseCode()!=201)throw new java.io.IOException();
+                prefs.edit().putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
+            }catch(Exception e){prefs.edit().putString("replyStatus","Could not send. Please try again.").apply();}
+            finally{if(conn!=null)conn.disconnect();}
+        });
+    }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String jaanuClassic(){return prefs.getString("jaanuClassic","");}
     @JavascriptInterface public void setJaanuClassic(String value){

@@ -12,6 +12,7 @@ export class Snapshot extends DurableObject {
     this.sql.exec("CREATE TABLE IF NOT EXISTS backup_meta (id INTEGER PRIMARY KEY, seq INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS backup_chunks (idx INTEGER PRIMARY KEY, body TEXT NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS commands (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)");
+    this.sql.exec("CREATE TABLE IF NOT EXISTS replies (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL)");
   }
   read(){return this.sql.exec("SELECT body FROM latest WHERE id = 1").toArray()[0]?.body ?? null;}
   write(body){this.sql.exec("INSERT OR REPLACE INTO latest (id,body) VALUES (1,?)",body);}
@@ -37,6 +38,9 @@ export class Snapshot extends DurableObject {
       return this.sql.exec("SELECT last_insert_rowid() AS id").toArray()[0].id;
     });
   }
+  addReply(body){return this.ctx.storage.transactionSync(()=>{if(this.sql.exec("SELECT count(*) AS n FROM replies").toArray()[0].n>=100)return 0;this.sql.exec("INSERT INTO replies (body) VALUES (?)",body);return this.sql.exec("SELECT last_insert_rowid() AS id").toArray()[0].id;});}
+  getReplies(){return this.sql.exec("SELECT id,body FROM replies ORDER BY id LIMIT 100").toArray().map(x=>({id:x.id,body:JSON.parse(x.body)}));}
+  deleteReply(id){this.sql.exec("DELETE FROM replies WHERE id=?",id);}
   getCommands(){return this.sql.exec("SELECT id,body FROM commands ORDER BY id LIMIT 100").toArray().map(x=>({id:x.id,body:JSON.parse(x.body)}));}
   deleteCommand(id){this.sql.exec("DELETE FROM commands WHERE id=?",id);}
 }
@@ -50,9 +54,9 @@ async function readJson(request,limit){
 }
 async function handle(request,env){
   const url=new URL(request.url),path=url.pathname,method=request.method;
-  if(!["/status","/backup","/commands"].includes(path))return empty(404);
-  if(path==="/commands" ? !["GET","PUT","DELETE"].includes(method) : !["GET","PUT"].includes(method))return empty(405);
-  const token=path==="/commands" && method==="PUT" ? env.COMMAND_TOKEN : path!=="/commands" && method==="GET" ? env.READ_TOKEN : env.WRITE_TOKEN;
+  if(!["/status","/backup","/commands","/replies"].includes(path))return empty(404);
+  if((path==="/commands" || path==="/replies") ? !["GET","PUT","DELETE"].includes(method) : !["GET","PUT"].includes(method))return empty(405);
+  const token=path==="/replies" && method==="PUT" ? env.READ_TOKEN : path==="/commands" && method==="PUT" ? env.COMMAND_TOKEN : path!=="/commands" && path!=="/replies" && method==="GET" ? env.READ_TOKEN : env.WRITE_TOKEN;
   if(!token || !env.READ_TOKEN || !env.WRITE_TOKEN || env.READ_TOKEN===env.WRITE_TOKEN || (path==="/commands" && method==="PUT" && (token===env.READ_TOKEN || token===env.WRITE_TOKEN)))return empty(403);
   const encoder=new TextEncoder(),expected=encoder.encode("Bearer "+token),actual=encoder.encode(request.headers.get("Authorization")||"");
   if(actual.length!==expected.length || !crypto.subtle.timingSafeEqual(actual,expected))return empty(403);
@@ -67,6 +71,11 @@ async function handle(request,env){
     if(!/^[1-9][0-9]{0,15}$/.test(raw) || !Number.isSafeInteger(Number(raw)))return empty(400);
     const data=await readJson(request,5000000);if(data.error)return empty(data.error);
     return (await store.writeBackup(Number(raw),data.body))?empty(204):empty(409);
+  }
+  if(path==="/replies"){
+    if(method==="GET")return json(await store.getReplies());
+    if(method==="DELETE"){const raw=url.searchParams.get("id")||"";if(!/^[1-9][0-9]{0,15}$/.test(raw)||!Number.isSafeInteger(Number(raw)))return empty(400);await store.deleteReply(Number(raw));return empty(204);}
+    const data=await readJson(request,4096);if(data.error)return empty(data.error);const id=await store.addReply(data.body);return id?json({id},201):empty(429);
   }
   if(method==="GET")return json(await store.getCommands());
   if(method==="DELETE"){

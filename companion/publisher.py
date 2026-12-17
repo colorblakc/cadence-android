@@ -109,6 +109,18 @@ def apply_leave(command):
             raise ValueError("Unrecognized command result")
         return result
 
+def apply_reply(reply):
+    if not isinstance(reply, dict) or not isinstance(reply.get("text"), str) or not 1 <= len(reply["text"]) <= 160:
+        raise ValueError("Invalid reply")
+    if any(ord(c) < 32 for c in reply["text"]) or not isinstance(reply.get("at"), int):
+        raise ValueError("Invalid reply")
+    if reply["at"] <= 0 or uuid.UUID(reply.get("id", "")).version != 4:
+        raise ValueError("Invalid reply identifier")
+    req = urllib.request.Request("http://127.0.0.1:17832/api/reply", data=json.dumps(reply, ensure_ascii=False).encode("utf-8"), method="POST", headers={"Content-Type":"application/json", "X-RT":"1"})
+    with urllib.request.urlopen(req, timeout=5) as response:
+        if response.status not in (200, 201, 204): raise ValueError("Reply rejected")
+
+
 def main():
     settings = config()
     previous = None
@@ -134,6 +146,14 @@ def main():
                 if digest != previous_backup:
                     request(settings, "PUT", "/backup", seal({"data": data}, key, now), {"X-Sequence":str(now)})
                     previous_backup = digest
+            for entry in json.loads(request(settings,"GET","/replies")):
+                worker_id=entry.get("id")
+                if not isinstance(worker_id,int) or worker_id<=0: continue
+                try:
+                    apply_reply(unseal(json.dumps(entry["body"]),settings["code"]))
+                except (ValueError, KeyError, TypeError, InvalidTag):
+                    pass
+                request(settings,"DELETE","/replies?id="+str(worker_id))
             if settings.get("commandsEnabled"):
                 for entry in json.loads(request(settings,"GET","/commands")):
                     worker_id=entry.get("id")

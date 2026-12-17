@@ -1,3 +1,5 @@
+let replyText='',replyOpen=false;
+const replyPresets=['Vadu, waiting for you 🥺','Vadu darling, come back soon 💕','Majha baal, I miss you 🫶','Bacchu, take your time ❤️','Bhondu, you owe me cuddles 😤💕','Golya, I’m thinking of you 🥰','Motu, come to me when you’re free 🤍','I miss you so much, Vadu 🥺❤️','Missing you extra today, bacchu 🫂','Can’t wait to see you, majha baal 💕','Don’t talk to me right now.','Fine, do your work, laters.','I’m a little upset. Let’s talk later.'];
 let selectedLeaveType='paid_leave';
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
 let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false;
@@ -95,6 +97,7 @@ function draw(){
       const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
       html+='<section class="avatar-message"><img src="avatars/vadu_booth_'+(['<1 hour','1–2 hours'].includes(d.eta.label)?'heart':'worried')+'.png" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
     }
+    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><h2>Send Vadu a little note 💌</h2><small>Pick a message or write your own.</small><button class="btn" onclick="replyOpen=!replyOpen;draw()">${replyOpen?'Close':'Reply to Vadu'}</button>${replyOpen?`<div class="reply-presets">${replyPresets.map((v,i)=>`<button type="button" onclick="pickReply(${i})">${safe(v)}</button>`).join('')}</div><label for="reply-text">Your message</label><textarea id="reply-text" maxlength="320" placeholder="Write something…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'"></textarea><small id="reply-count">${Array.from(replyText).length}/160</small><button class="btn steel" onclick="sendReply()">Send to Vadu</button><small>${safe(Phone.replyStatus())}</small>`:''}</section>`;
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
     html=heading('History','Calls by shift · All times IST');
@@ -230,3 +233,6 @@ document.querySelector('.mark').onclick=()=>select(0);
 select(0);setInterval(draw,1000);
 
 function chooseLeaveType(type){selectedLeaveType=type;const picker=document.querySelector('.leave-picker');if(picker)picker.open=false;draw();}
+
+function pickReply(i){replyText=replyPresets[i];const t=document.querySelector('#reply-text');if(t)t.value=replyText;const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';}
+function sendReply(){const t=document.querySelector('#reply-text');if(t)replyText=t.value;Phone.sendReply(replyText);draw();}
