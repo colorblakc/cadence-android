@@ -30,7 +30,7 @@ public class Monitor extends Service {
             case "idle": pose="bottom"; break;
             default: pose="corner";
         }
-        int id=c.getResources().getIdentifier((jaanu?"jaanu_":"vadu_")+pose,"drawable",c.getPackageName());
+        int id=c.getResources().getIdentifier((jaanu?"vadu_":"jaanu_")+pose,"drawable",c.getPackageName());
         return id==0?R.drawable.mark:id;
     }
     Notification.Builder notification(String channel,String title,String line){
