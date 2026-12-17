@@ -131,7 +131,7 @@ public class Main extends Activity {
     }
     @JavascriptInterface public void message(String value){
         String trimmed=value.trim();
-        if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
+        if(trimmed.codePointCount(0,trimmed.length())>60)trimmed=trimmed.substring(0,trimmed.offsetByCodePoints(0,60));
         prefs.edit().putString("message",trimmed.isEmpty()?"Vadu is free now":trimmed).apply();
     }
     @JavascriptInterface public void rotationMessages(String value){
@@ -140,14 +140,14 @@ public class Main extends Activity {
             line=line.trim();
             if(line.isEmpty())continue;
             if(clean.length()>0)clean.append("\n");
-            clean.append(line.length()>60?line.substring(0,60):line);
+            clean.append(line.codePointCount(0,line.length())>60?line.substring(0,line.offsetByCodePoints(0,60)):line);
             if(clean.length()>600)break;
         }
         if(clean.length()>0)prefs.edit().putString("rotationMessages",clean.toString()).apply();
     }
     @JavascriptInterface public void startMessage(String value){
         String trimmed=value.trim();
-        if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
+        if(trimmed.codePointCount(0,trimmed.length())>60)trimmed=trimmed.substring(0,trimmed.offsetByCodePoints(0,60));
         prefs.edit().putString("startMessage",trimmed.isEmpty()?"On call":trimmed).apply();
     }
     @JavascriptInterface public void heart(boolean enabled){
