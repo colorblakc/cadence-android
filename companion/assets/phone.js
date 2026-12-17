@@ -30,8 +30,10 @@ function reconcile(node,fresh){
     if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;
     return;
   }
-  for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !(name==='open' && node.classList.contains('leave-month')))node.removeAttribute(name);
-  for(const {name,value} of fresh.attributes)if(node.getAttribute(name)!==value)node.setAttribute(name,value);
+  const animating=node.dataset?.animating==='yes';
+  const protectedAttr=name=>(animating && (name==='open'||name==='style'||name==='data-animating')) || (name==='open' && node.classList.contains('leave-month')) || (name==='value' && node===document.activeElement);
+  for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !protectedAttr(name))node.removeAttribute(name);
+  for(const {name,value} of fresh.attributes)if(!protectedAttr(name)&&node.getAttribute(name)!==value)node.setAttribute(name,value);
   if(node.tagName==='INPUT')node.checked=fresh.checked;
   const children=[...fresh.childNodes];
   children.forEach((child,i)=>{
@@ -90,7 +92,7 @@ function draw(){
       const hrs={'<1 hour':[0,1],'1–2 hours':[1,2],'2–3 hours':[2,3],'3–4 hours':[3,4],'4+ hours':[4,0]}[d.eta.label];
       const estimate=hrs?(hrs[0]===0?'By '+time(d.eta.at+hrs[1]*3600000):hrs[1]?time(d.eta.at+hrs[0]*3600000)+' – '+time(d.eta.at+hrs[1]*3600000):'After '+time(d.eta.at+hrs[0]*3600000))+' IST':'';
       const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
-      html+='<section><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></section>';
+      html+='<section class="avatar-message"><img src="avatars/jaanu_side.svg" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
     }
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
@@ -139,7 +141,7 @@ function draw(){
     const toggle=(key,title,note)=>`<label class="setting-row"><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`;
     html=heading('Settings','Make Cadence yours');
     if(issues.length&&!checks.hideChecklistReminder)html+=`<aside class="notice"><div><b>Some settings need attention</b><small>${issues.length} ${issues.length===1?'item':'items'} to review for reliable updates.</small></div><div class="notice-actions"><button onclick="openChecklist()">Review</button><button onclick="Phone.dismissChecklist();draw()">Don’t remind again</button></div></aside>`;
-    html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row" onclick="changeMode('vadu')"><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><b>${!jaanu?'✓':''}</b></button><button class="setting-row" onclick="changeMode('jaanu')"><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><b>${jaanu?'✓':''}</b></button></section>`;
+    html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row mode-choice" aria-pressed="${!jaanu}" onclick="changeMode('vadu')"><img class="mode-avatar" src="avatars/vadu_corner.svg" alt=""><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><i class="mode-radio" aria-hidden="true"></i></button><button class="setting-row mode-choice" aria-pressed="${jaanu}" onclick="changeMode('jaanu')"><img class="mode-avatar" src="avatars/jaanu_corner.svg" alt=""><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><i class="mode-radio" aria-hidden="true"></i></button></section>`;
     html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b>⌄</b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="reconnect()"><span>Connection<small>${status}</small></span><b>Reconnect ›</b></button>${pairing?pairForm():''}${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause ›</b></button>':''}</section>`;
     html+='<div class="group-title">NOTIFICATIONS</div><section class="settings-group">';
     if(jaanu){
@@ -162,7 +164,7 @@ function draw(){
       'APPEARANCE':'<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z"/>',
       'APP':'<path d="M19 8a8 8 0 1 0 1 5M19 3v5h-5"/>'
     };
-    const menu=([key,name,icon,color])=>`<details class="settings-disclosure" data-setting="${key}" ${settingsPage===key?'open':''} ontoggle="if(this.open && settingsPage!=='${key}'){settingsPage='${key}';draw()}else if(!this.open && settingsPage==='${key}'){settingsPage='';draw()}"><summary class="setting-row menu-row"><span><i class="settings-icon" style="--icon:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg></i>${name}</span><b>⌄</b></summary><div class="disclosure-content">${groups[key]||''}</div></details>`;
+    const menu=([key,name,icon,color])=>`<details class="settings-disclosure" data-setting="${key}" ${settingsPage===key?'open':''} ><summary class="setting-row menu-row"><span><i class="settings-icon" style="--icon:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg></i>${name}</span><b>⌄</b></summary><div class="disclosure-content">${groups[key]||''}</div></details>`;
     html=heading('Settings','')+notice+`<section class="settings-group settings-menu">${nav.slice(0,2).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(2,5).map(menu).join('')}</section>`+(nav.length>5?`<section class="settings-group settings-menu">${nav.slice(5).map(menu).join('')}</section>`:'');
 
 
@@ -181,6 +183,27 @@ function saveLeave(){
 }
 function submitPair(){const input=document.querySelector('#pair-code');if(input)Phone.submitPair(input.value);draw();}
 function reconnect(){Phone.resume();draw();}
+document.addEventListener('click',event=>{
+  const summary=event.target.closest('summary');
+  const details=summary && summary.parentElement;
+  if(!details || !(details.classList.contains('settings-disclosure')||details.classList.contains('leave-month')||details.parentElement?.classList.contains('settings-group')))return;
+  event.preventDefault();
+  if(details.dataset.animating==='yes')return;
+  const open=details.open;
+  if(details.classList.contains('settings-disclosure')){
+    if(!open)document.querySelectorAll('.settings-disclosure[open]').forEach(other=>{if(other!==details){other.getAnimations().forEach(a=>a.cancel());other.open=false;}});
+    settingsPage=open?'':details.dataset.setting;
+  }
+  if(details.parentElement?.classList.contains('settings-group')&&!details.classList.contains('settings-disclosure'))checklistOpen=!open;
+  if(reduced.matches){details.open=!open;return;}
+  const start=details.offsetHeight;
+  if(!open)details.open=true;
+  const end=open?summary.offsetHeight:details.scrollHeight;
+  details.dataset.animating='yes';details.style.overflow='hidden';
+  const anim=details.animate([{height:start+'px'},{height:end+'px'}],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)'});
+  anim.onfinish=()=>{details.open=!open;delete details.dataset.animating;details.style.overflow='';};
+  anim.oncancel=()=>{delete details.dataset.animating;details.style.overflow='';};
+});
 function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
 function changeMode(mode){Phone.setMode(mode);draw();}

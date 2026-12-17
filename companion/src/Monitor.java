@@ -18,8 +18,36 @@ public class Monitor extends Service {
     static PendingIntent open(Context c){
         return PendingIntent.getActivity(c,0,new Intent(c,Main.class),PendingIntent.FLAG_IMMUTABLE);
     }
+    static int avatarResource(Context c,String state){
+        boolean jaanu=c.getSharedPreferences("live",0).getString("mode","jaanu").equals("jaanu");
+        String pose;
+        switch(state){
+            case "working": pose="side"; break;
+            case "finishing": pose="tilt"; break;
+            case "upcoming": pose="top"; break;
+            case "message": pose="closeup"; break;
+            case "offline": pose="half"; break;
+            case "idle": pose="bottom"; break;
+            default: pose="corner";
+        }
+        int id=c.getResources().getIdentifier((jaanu?"jaanu_":"vadu_")+pose,"drawable",c.getPackageName());
+        return id==0?R.drawable.mark:id;
+    }
     Notification.Builder notification(String channel,String title,String line){
+        String state="corner";
+        if("live".equals(channel)){
+            try{
+                JSONObject d=new JSONObject(prefs.getString("data","{}"));
+                state=!"Live".equals(prefs.getString("status",""))?"offline":d.optLong("start")>0?(d.optBoolean("ended")?"finishing":"working"):d.optLong("next")>System.currentTimeMillis()?"upcoming":"idle";
+            }catch(Exception ignored){state="offline";}
+        }else if(channel.contains("eta-"))state="message";
+        else if(channel.contains("free-"))state="idle";
+        else if(channel.contains("begin"))state="working";
+        else if(channel.contains("stream"))state="finishing";
+        else if(channel.contains("reminder"))state="upcoming";
+        else if(channel.contains("goodnight"))state="offline";
         return new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark)
+            .setLargeIcon(android.graphics.BitmapFactory.decodeResource(getResources(),avatarResource(this,state)))
             .setContentIntent(open(this)).setContentTitle(title).setContentText(line)
             .setStyle(new Notification.BigTextStyle().bigText(line)).setShowWhen(false);
     }

@@ -22,6 +22,7 @@ public class Widget extends AppWidgetProvider {
             int height=b.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT);
             RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.widget);
             v.setOnClickPendingIntent(R.id.root,Monitor.open(c));
+            v.setImageViewResource(R.id.avatar,Monitor.avatarResource(c,!live?"offline":start>0?(d.optBoolean("ended")?"finishing":"working"):next>now?"upcoming":"idle"));
             v.setTextViewText(R.id.state,!live?"Offline":start>0?"On call":p.getBoolean("heart",true)&&p.getString("mode","jaanu").equals("jaanu")?"Vadu is free  ♥":"Idle");
             v.setViewVisibility(R.id.timer,live?0:8);
             v.setChronometer(R.id.timer,offset+(start>0?start:d.optLong("idle")),null,live);
