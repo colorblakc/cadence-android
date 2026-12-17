@@ -48,9 +48,17 @@ public class Monitor extends Service {
             +"–"+(int)Math.ceil(d.optDouble("high")/60)+" min":"Streaming";
         return d.optInt("left")+" files left · "+eta;
     }
+    boolean inQuietHours(){
+        if(!prefs.getBoolean("quiet",false))return false;
+        Calendar c=Calendar.getInstance();
+        int now=c.get(Calendar.HOUR_OF_DAY)*60+c.get(Calendar.MINUTE);
+        String[] a=prefs.getString("quietStart","22:00").split(":"), b=prefs.getString("quietEnd","07:00").split(":");
+        int start=Integer.parseInt(a[0])*60+Integer.parseInt(a[1]), end=Integer.parseInt(b[0])*60+Integer.parseInt(b[1]);
+        return start==end || (start<end ? now>=start && now<end : now>=start || now<end);
+    }
     void alert(String key,int id,String title,String line){
         boolean free=key.equals("free");
-        if(prefs.getBoolean(key,free)) manager.notify(id,notification(free?Sounds.channel(this):"events",title,line)
+        if(prefs.getBoolean(key,free) && !inQuietHours()) manager.notify(id,notification(free?Sounds.channel(this):"events",title,line)
             .setAutoCancel(true).build());
     }
     void poll(){
@@ -82,7 +90,7 @@ public class Monitor extends Service {
         if(!online){offline("HUD offline");return;}
         if(old.has("finished") && finish>old.optLong("finished") && start==0
                 && System.currentTimeMillis()-finish<120000)
-            alert("free",2,"Call finished · Idle now","Portal idle since "+time(finish)+" · "+detail(d));
+            alert("free",2,prefs.getString("message","Call finished · Idle now"),"Portal idle since "+time(finish)+" · "+detail(d));
         if(start>0 && old.optBoolean("online")){
             if(old.optLong("start")!=start)alert("begin",3,"On call",detail(d));
             if(d.optBoolean("ended") && !old.optBoolean("ended"))

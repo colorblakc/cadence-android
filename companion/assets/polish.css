@@ -30,3 +30,5 @@ input:before{transition:transform .26s var(--ease)}
  @keyframes breathe{50%{box-shadow:0 0 0 5px #34c77b15}}
 }
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
+
+input.time-input{appearance:auto;width:auto;height:auto;background:#252932;border-radius:9px;padding:8px;color:var(--text);font:inherit} input.time-input:before{display:none}

@@ -25,7 +25,9 @@ def leave(ledger, today):
     for day, entry in ledger.get('days', {}).items():
         if cycle <= day <= today and entry.get('type') == 'paid_leave':
             by_month[day[:7]] = by_month.get(day[:7], 0) + 1
-    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle, monthly=by_month, today=today)
+    upcoming = [dict(day=day, type=entry.get('type')) for day, entry in sorted(ledger.get('days', {}).items())
+                if today <= day and entry.get('type') in ('paid_leave', 'personal_leave')][:50]
+    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle, monthly=by_month, today=today, upcoming=upcoming)
 
 
 def snapshot(data, now):

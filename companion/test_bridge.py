@@ -49,6 +49,15 @@ class CompanionTests(unittest.TestCase):
         self.now += 60000
         self.assertFalse(self.heartbeat(portalIdle=True)['finished'])
 
+    def test_leave_snapshot_shares_upcoming_dates_without_notes(self):
+        self.data['ledger']['profile']['contractStart'] = '2026-01-01'
+        today = bridge.local(self.now).date()
+        future = (today + dt.timedelta(days=2)).isoformat()
+        self.data['ledger']['days'][future] = dict(type='paid_leave', label='private note')
+        result = self.heartbeat(portalIdle=True)['leave']
+        self.assertEqual(result['upcoming'], [dict(day=future, type='paid_leave')])
+        self.assertNotIn('private note', json.dumps(result))
+
     def test_lost_heartbeat_is_offline(self):
         self.heartbeat(self.now, next=self.now + 120000)
         state = bridge.snapshot(self.data, self.now + 60000)

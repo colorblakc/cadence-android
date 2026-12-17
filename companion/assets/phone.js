@@ -96,12 +96,27 @@ function draw(){
         if(++m===12){m=0;y++;}
       }
       html+='<section><h2>Paid leave by month</h2>'+entries+'</section>';
+      html+='<section><h2>Upcoming leave</h2>'+(l.upcoming&&l.upcoming.length?l.upcoming.map(x=>`<div class="row"><span>${x.day}</span><b>${x.type==='paid_leave'?'Paid leave':'Unpaid leave'}</b></div>`).join(''):'<small>No upcoming leave recorded</small>')+'</section>';
     }
   }else{
-    html=heading('Alerts','Choose when to get notified')+'<section>'+
+    const checks=JSON.parse(Phone.checks());
+    const check=(title,ok,note,action,button)=>`<div class="row"><span>${title}<small>${note}</small></span><button class="link" onclick="${action}">${ok?'On':'Review'}${button?' · '+button:''}</button></div>`;
+    const last=d.seen?'Last HUD update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
+    html=heading('Alerts','Choose when to get notified')+
+      `<section><h2>Connection and notifications</h2><small>${status} · ${last}</small>`+
+      check('App notifications',checks.notifications,'Needed for alerts and the live notification.',"Phone.openSettings('notifications')",'Settings')+
+      check('Live timer notification',checks.live,'Keeps the timer in the notification drawer.',"Phone.openSettings('live')",'Settings')+
+      check('Finished-call notification',checks.finished,'Controls the finished-call sound and alert.',"Phone.openSettings('finished')",'Settings')+
+      check('Live monitoring',checks.monitor,checks.paired?'Keep monitoring on for live updates.':'Connect using the pairing code.',"Phone.resume()",checks.monitor?'Restart':'Start')+
+      check('Battery optimization',checks.battery,'Allow background activity for more reliable updates.',"Phone.openSettings('battery')",'Settings')+
+      check('Background restriction',!checks.restricted,checks.restricted?'Background activity is restricted.':'No Android background restriction detected.',"Phone.openSettings('app')",'Settings')+
+      '</section><section>'+
       [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.']].map(([key,title,note])=>
       `<label><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`).join('')+
-      `<div class="row"><div>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small>
+      `<label><span>Quiet hours<small>Pause call alerts during these hours, using this phone’s local time. The live timer continues.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label>
+      <div class="row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div>
+      <div class="row"><span>Finished-call message<small>Choose the words shown in the notification.</small></span><button class="link" onclick="editMessage()">Edit</button></div>
+      <div class="row"><div>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small>
       <button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>
       ${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</div>
       <button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button></div></section>
@@ -118,6 +133,8 @@ function draw(){
     previous=html;
   }
 }
+function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
+function editMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Finished-call message',c.message);if(v!==null){Phone.message(v);draw();}}
 function changeTheme(name){
   const apply=()=>{Phone.applyTheme(name);draw();};
   if(document.startViewTransition&&!reduced.matches)document.startViewTransition(apply);

@@ -3,6 +3,9 @@ package app.cadence.partner;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.net.Uri;
+import android.provider.Settings;
+import org.json.JSONObject;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.*;
@@ -48,6 +51,52 @@ public class Main extends Activity {
         if(prefs.getBoolean("run",false)) start();
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
+    }
+    @JavascriptInterface public String checks(){
+        try {
+            NotificationManager n=getSystemService(NotificationManager.class);
+            NotificationChannel live=n.getNotificationChannel("live"), done=n.getNotificationChannel(Sounds.channel(this));
+            PowerManager power=getSystemService(PowerManager.class);
+            ActivityManager activity=getSystemService(ActivityManager.class);
+            JSONObject o=new JSONObject();
+            o.put("notifications",n.areNotificationsEnabled());
+            o.put("live",live==null || live.getImportance()!=NotificationManager.IMPORTANCE_NONE);
+            o.put("finished",done.getImportance()!=NotificationManager.IMPORTANCE_NONE);
+            o.put("battery",power.isIgnoringBatteryOptimizations(getPackageName()));
+            o.put("restricted",activity.isBackgroundRestricted());
+            o.put("monitor",prefs.getBoolean("run",false));
+            o.put("paired",prefs.contains("code"));
+            o.put("quiet",prefs.getBoolean("quiet",false));
+            o.put("quietStart",prefs.getString("quietStart","22:00"));
+            o.put("quietEnd",prefs.getString("quietEnd","07:00"));
+            o.put("message",prefs.getString("message","Call finished · Idle now"));
+            return o.toString();
+        }catch(Exception e){return "{}";}
+    }
+    @JavascriptInterface public void openSettings(String kind){
+        runOnUiThread(()->{
+            Intent intent;
+            if(kind.equals("battery")) intent=new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            else if(kind.equals("live") || kind.equals("finished")) intent=new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,kind.equals("live")?"live":Sounds.channel(this));
+            else if(kind.equals("app")) intent=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()));
+            else intent=new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName());
+            try{startActivity(intent);}catch(RuntimeException e){startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
+        });
+    }
+    @JavascriptInterface public void resume(){runOnUiThread(()->{
+        if(!prefs.contains("code")){pair();return;}
+        prefs.edit().putBoolean("run",true).putString("status","Connecting…").apply();
+        start();
+    });}
+    @JavascriptInterface public void quiet(boolean enabled,String start,String end){
+        if(start.matches("([01][0-9]|2[0-3]):[0-5][0-9]") && end.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))
+            prefs.edit().putBoolean("quiet",enabled).putString("quietStart",start).putString("quietEnd",end).apply();
+    }
+    @JavascriptInterface public void message(String value){
+        String trimmed=value.trim();
+        if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
+        prefs.edit().putString("message",trimmed.isEmpty()?"Call finished · Idle now":trimmed).apply();
     }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String theme(){return prefs.getString("theme","spectrum");}
