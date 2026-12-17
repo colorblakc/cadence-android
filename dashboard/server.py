@@ -224,15 +224,28 @@ class Handler(SimpleHTTPRequestHandler):
                     write_data(data)
             return self.send_json({"ok": True, "status": existing["status"]})
         if self.path == "/api/mac-reply":
-            text = body.get("text") if isinstance(body, dict) else None
-            avatar = body.get("avatar", "booth_heart") if isinstance(body, dict) else None
+            if not isinstance(body, dict):
+                return self.send_json({"error": "invalid message"}, 400)
+            cid = body.get("id")
+            if cid is not None and (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)):
+                return self.send_json({"error": "invalid message id"}, 400)
+            text = body.get("text")
+            avatar = body.get("avatar", "booth_heart")
+            if avatar is None:
+                avatar = "booth_heart"
             if not isinstance(avatar, str) or avatar not in REPLY_AVATARS or not isinstance(text, str) or not text.strip() or len(text) > 160 or any(ord(c) < 32 and c not in "\n\t" for c in text):
                 return self.send_json({"error": "invalid message"}, 400)
+            msg_id = cid or str(uuid.uuid4())
             with LOCK:
                 data = read_data()
-                message = {"id": str(uuid.uuid4()), "text": text.strip(), "at": int(time.time() * 1000), "avatar": avatar}
-                data["macReplies"] = (data.get("macReplies", []) + [message])[-50:]
-                write_data(data)
+                mac_ids = data.setdefault("macReplyIds", [])
+                existing_replies = data.get("macReplies", [])
+                if msg_id not in mac_ids and not any(isinstance(m, dict) and m.get("id") == msg_id for m in existing_replies):
+                    message = {"id": msg_id, "text": text.strip(), "at": int(time.time() * 1000), "avatar": avatar}
+                    data["macReplies"] = (existing_replies + [message])[-50:]
+                    data["macReplyIds"] = (mac_ids + [msg_id])[-200:]
+                    data["vaduTypingUntil"] = 0
+                    write_data(data)
             return self.send_json({"ok": True})
         if self.path == "/api/eta":
             duration = body.get("duration") if isinstance(body, dict) else None

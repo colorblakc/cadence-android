@@ -113,15 +113,19 @@ def apply_leave(command):
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
 
 def apply_reply(reply):
-    if not isinstance(reply, dict) or not isinstance(reply.get("text"), str) or not 1 <= len(reply["text"]) <= 160:
+    if not isinstance(reply, dict) or not isinstance(reply.get("text"), str) or not reply["text"].strip() or len(reply["text"]) > 160:
         raise ValueError("Invalid reply")
-    if any(ord(c) < 32 for c in reply["text"]) or not isinstance(reply.get("at"), int):
+    if any(ord(c) < 32 and c not in "\n\t" for c in reply["text"]) or not isinstance(reply.get("at"), int) or isinstance(reply.get("at"), bool):
         raise ValueError("Invalid reply")
-    if not isinstance(reply.get("avatar", "booth_heart"), str) or reply.get("avatar", "booth_heart") not in REPLY_AVATARS:
+    avatar = reply.get("avatar")
+    if avatar is None:
+        avatar = "booth_heart"
+    if not isinstance(avatar, str) or avatar not in REPLY_AVATARS:
         raise ValueError("Invalid reply avatar")
     if reply["at"] <= 0 or uuid.UUID(reply.get("id", "")).version != 4:
         raise ValueError("Invalid reply identifier")
-    req = urllib.request.Request("http://127.0.0.1:17832/api/reply", data=json.dumps(reply, ensure_ascii=False).encode("utf-8"), method="POST", headers={"Content-Type":"application/json", "X-RT":"1"})
+    payload = dict(reply, avatar=avatar)
+    req = urllib.request.Request("http://127.0.0.1:17832/api/reply", data=json.dumps(payload, ensure_ascii=False).encode("utf-8"), method="POST", headers={"Content-Type":"application/json", "X-RT":"1"})
     with urllib.request.urlopen(req, timeout=5) as response:
         if response.status not in (200, 201, 204): raise ValueError("Reply rejected")
 

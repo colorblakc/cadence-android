@@ -145,7 +145,7 @@ public class Monitor extends Service {
     }
 
     static boolean inQuietHours(SharedPreferences prefs) {
-        if (!prefs.getBoolean("quiet", false)) return false;
+        if (!prefs.getBoolean("quiet", true)) return false;
         Calendar c = Calendar.getInstance();
         int now = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
         String[] a = prefs.getString("quietStart", "00:00").split(":"), b = prefs.getString("quietEnd", "06:00").split(":");
@@ -158,7 +158,7 @@ public class Monitor extends Service {
     }
 
     void alert(String key, int id, String title, String line) {
-        boolean defaultOn = key.equals("free") || key.equals("goodnight");
+        boolean defaultOn = key.equals("free") || key.equals("goodnight") || key.equals("plans");
         if (prefs.getString("mode", "jaanu").equals("vadu")) return;
         if (prefs.getBoolean(key, defaultOn) && !inQuietHours()) manager.notify(id, notification(channelFor(key), title, line)
             .setOngoing(false).setAutoCancel(true).build());
@@ -201,7 +201,7 @@ public class Monitor extends Service {
     }
 
     String finishedTitle() {
-        if (!prefs.getBoolean("rotation", false)) {
+        if (!prefs.getBoolean("rotation", true)) {
             prefs.edit().putString("lastFreeAvatar", "booth_heart").apply();
             return prefs.getString("message", "Vadu is free now");
         }
@@ -268,9 +268,11 @@ public class Monitor extends Service {
             if (nm == null || !prefs.getBoolean("run", false) || !prefs.contains("code")) return;
             try {
                 JSONObject d = fetchSnapshot(prefs.getString("code", ""));
+                Main.flushPendingReplies(app);
                 boolean online = d.optBoolean("online");
                 long start = d.optLong("start");
                 prefs.edit().putString("data", d.toString()).apply();
+                syncReplyReceipts(prefs, d);
                 receiveMacReplies(app, prefs, nm, d);
                 long nowMs = System.currentTimeMillis();
                 ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
@@ -309,7 +311,9 @@ public class Monitor extends Service {
     void poll() {
         if (worker.isShutdown()) return;
         try {
-            update(fetchSnapshot(prefs.getString("code", "")), readSavedData(prefs));
+            JSONObject d = fetchSnapshot(prefs.getString("code", ""));
+            Main.flushPendingReplies(this);
+            update(d, readSavedData(prefs));
         } catch (javax.crypto.AEADBadTagException e) {
             offline("Check pairing code");
         } catch (Exception e) {
@@ -332,6 +336,27 @@ public class Monitor extends Service {
         prefs.edit().putString("status", message).apply();
         manager.notify(1, notification("live", "Cadence", message).setOngoing(true).build());
         Widget.refresh(this);
+    }
+
+    static void syncReplyReceipts(SharedPreferences prefs, JSONObject d) {
+        String lastId = prefs.getString("replyLastId", "");
+        if (lastId.isEmpty() || Main.hasPendingReply(prefs, lastId)) return;
+        org.json.JSONArray receipts = d.optJSONArray("replyReceipts");
+        if (receipts == null) return;
+        for (int i = 0; i < receipts.length(); i++) {
+            JSONObject r = receipts.optJSONObject(i);
+            if (r != null && lastId.equals(r.optString("id"))) {
+                String st = r.optString("status", "");
+                String cur = prefs.getString("replyStatus", "");
+                if ("seen".equals(st)) {
+                    if (!"Seen by Vadu".equals(cur)) prefs.edit().putString("replyStatus", "Seen by Vadu").apply();
+                } else if ("delivered".equals(st)) {
+                    if (!"Seen by Vadu".equals(cur) && !"Delivered to Vadu’s Mac".equals(cur))
+                        prefs.edit().putString("replyStatus", "Delivered to Vadu’s Mac").apply();
+                }
+                return;
+            }
+        }
     }
 
     static void receiveMacReplies(Context context, SharedPreferences prefs, NotificationManager manager, JSONObject d) {
@@ -378,6 +403,7 @@ public class Monitor extends Service {
         boolean online = d.optBoolean("online");
         long start = d.optLong("start"), finish = d.optLong("finished");
         prefs.edit().putString("data", d.toString()).putString("status", online ? "Live" : "HUD offline").apply();
+        syncReplyReceipts(prefs, d);
         receiveMacReplies(this, prefs, manager, d);
         long nowMs = System.currentTimeMillis();
         ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
@@ -430,7 +456,7 @@ public class Monitor extends Service {
             prefs.edit().putLong("reminded", next).apply();
             alert("reminder", 6, "A little time together", "Next call at " + time(next));
         }
-        if (start == 0 && next > 0 && remaining >= 60 * 60000L && prefs.getString("mode", "jaanu").equals("jaanu") && prefs.getBoolean("plans", false)
+        if (start == 0 && next > 0 && remaining >= 60 * 60000L && prefs.getString("mode", "jaanu").equals("jaanu") && prefs.getBoolean("plans", true)
                 && prefs.getLong("plansNext", 0) != next && !inQuietHours()) {
             prefs.edit().putLong("plansNext", next).apply();
             alert("plans", 7, "Time for us? ❤️", "Free until the next call at " + time(next));

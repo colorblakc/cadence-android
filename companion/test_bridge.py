@@ -1,8 +1,12 @@
 """Run with python3 companion/test_bridge.py. No real dashboard files or network."""
 import datetime as dt
+import io
 import json
 import sys
+import tempfile
+import time
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -174,6 +178,91 @@ class CompanionTests(unittest.TestCase):
         updated = bridge.snapshot(self.data, self.now)
         self.assertEqual(updated['shiftStart'], '19:30')
         self.assertEqual(updated['shiftEnd'], '05:00')
+
+    def test_mac_reply_clears_typing_and_deduplicates_by_id(self):
+        cid = str(uuid.uuid4())
+        self.data['vaduTypingUntil'] = self.now + 8000
+        request = Mock(path='/api/mac-reply')
+        request.read_body.return_value = {'id': cid, 'text': 'On my way\nwith tea', 'avatar': 'booth_soft'}
+        with patch.object(server, 'read_data', return_value=self.data), \
+             patch.object(server, 'write_data') as save, \
+             patch.object(server.time, 'time', return_value=self.now / 1000):
+            server.Handler.do_POST(request)
+            self.assertEqual(save.call_count, 1)
+            self.assertEqual(self.data['vaduTypingUntil'], 0)
+            self.assertEqual(len(self.data['macReplies']), 1)
+            self.assertEqual(self.data['macReplies'][0]['id'], cid)
+            self.assertEqual(self.data['macReplies'][0]['text'], 'On my way\nwith tea')
+            # Retry with the same UUID must be idempotent.
+            server.Handler.do_POST(request)
+            self.assertEqual(save.call_count, 1)
+            self.assertEqual(len(self.data['macReplies']), 1)
+        request.read_body.return_value = {'id': 'not-a-uuid', 'text': 'Hi', 'avatar': 'booth_heart'}
+        with patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            save.assert_not_called()
+
+    def test_snapshot_ignores_boolean_receipt_at_and_typing(self):
+        self.data['replyReceipts'] = [{'id': '1', 'status': 'seen', 'at': True}]
+        self.data['vaduTypingUntil'] = True
+        state = bridge.snapshot(self.data, self.now)
+        self.assertEqual(state['replyReceipts'], [])
+        self.assertNotIn('vaduTypingUntil', state)
+
+    def dispatch_http(self, method, path, body=None):
+        h = object.__new__(server.Handler)
+        h.command = method
+        h.path = path
+        h.request_version = 'HTTP/1.1'
+        raw = json.dumps(body).encode('utf-8') if body is not None else b''
+        h.rfile = io.BytesIO(raw)
+        h.wfile = io.BytesIO()
+        h.headers = {'Host': f'127.0.0.1:{server.PORT}', 'Content-Length': str(len(raw)), 'X-RT': '1'}
+        h._headers_buffer = []
+        status_holder = []
+        h.send_response = lambda code, msg=None: status_holder.append(code)
+        h.send_header = lambda k, v: None
+        h.end_headers = lambda: None
+        if method == 'GET':
+            server.Handler.do_GET(h)
+        elif method == 'POST':
+            server.Handler.do_POST(h)
+        return status_holder[0], json.loads(h.wfile.getvalue().decode('utf-8'))
+
+    def test_three_notes_distinct_avatars_and_receipt_flow(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            data_file = data_dir / 'rt-data.json'
+            with patch.object(server, 'DATA_DIR', str(data_dir)), \
+                 patch.object(server, 'DATA_FILE', str(data_file)):
+                notes = [
+                    {'id': str(uuid.uuid4()), 'text': 'First note', 'avatar': 'booth_heart', 'at': int(time.time() * 1000)},
+                    {'id': str(uuid.uuid4()), 'text': 'Second\nmultiline note', 'avatar': 'booth_surprised', 'at': int(time.time() * 1000) + 1},
+                    {'id': str(uuid.uuid4()), 'text': 'Third note', 'avatar': 'tilt', 'at': int(time.time() * 1000) + 2},
+                ]
+                for note in notes:
+                    status, resp = self.dispatch_http('POST', '/api/reply', note)
+                    self.assertEqual(status, 200)
+                    self.assertTrue(resp['ok'])
+                status, fetched = self.dispatch_http('GET', '/api/reply')
+                self.assertEqual(status, 200)
+                self.assertEqual([(r['id'], r['text'], r['avatar']) for r in fetched['replies']],
+                                 [(n['id'], n['text'], n['avatar']) for n in notes])
+                for state in ('delivered', 'seen', 'typing'):
+                    status, resp = self.dispatch_http('POST', '/api/reply-receipt', {'id': notes[-1]['id'], 'state': state})
+                    self.assertEqual(status, 200)
+                    self.assertTrue(resp['ok'])
+                snap = bridge.snapshot(server.read_data(), int(time.time() * 1000))
+                self.assertEqual(snap['replyReceipts'][-1]['id'], notes[-1]['id'])
+                self.assertEqual(snap['replyReceipts'][-1]['status'], 'seen')
+                self.assertIn('vaduTypingUntil', snap)
+                mac_id = str(uuid.uuid4())
+                status, resp = self.dispatch_http('POST', '/api/mac-reply', {'id': mac_id, 'text': 'Got all three!', 'avatar': 'booth_soft'})
+                self.assertEqual(status, 200)
+                snap2 = bridge.snapshot(server.read_data(), int(time.time() * 1000))
+                self.assertNotIn('vaduTypingUntil', snap2)
+                self.assertEqual(snap2['macReplies'][-1]['id'], mac_id)
+                self.assertEqual(snap2['macReplies'][-1]['avatar'], 'booth_soft')
 
 
 if __name__ == '__main__':

@@ -23,6 +23,17 @@ function clock(ms){
   const s=Math.max(0,Math.floor(ms/1000));
   return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':');
 }
+const dialAngles=new Map();
+function nextDialAngle(kind,seconds){
+  const prev=dialAngles.get(kind),t=Date.now();
+  let deg=seconds*6;
+  if(prev && t-prev.at<15000){
+    const delta=(seconds-prev.sec+60)%60;
+    deg=prev.deg+delta*6;
+  }
+  dialAngles.set(kind,{sec:seconds,deg,at:t});
+  return deg;
+}
 function card(kind,label,value,foot){
   const primary=kind==='work', ticking=value.includes(':');
   const glyph=tab===2?'<rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4m8-4v4M3 10h18"/>':
@@ -32,7 +43,7 @@ function card(kind,label,value,foot){
   const dial=ticking?`<svg class="dial" viewBox="0 0 60 60" aria-hidden="true">
     <circle cx="30" cy="30" r="27" stroke="currentColor" stroke-width="4" opacity=".48" fill="none" stroke-dasharray="1.1 1.72743"/>
     <circle cx="30" cy="30" r="22" stroke="currentColor" stroke-width="1.7" opacity=".8" fill="none" stroke-dasharray="1 10.519"/>
-    <path style="transform:rotate(${seconds*6}deg)" stroke="currentColor" stroke-linecap="round" stroke-width="1.6" d="M30 8V35"/><circle cx="30" cy="30" r="2.7" fill="currentColor"/></svg>`:'';
+    <path style="transform:rotate(${nextDialAngle(kind,seconds)}deg)" stroke="currentColor" stroke-linecap="round" stroke-width="1.6" d="M30 8V35"/><circle cx="30" cy="30" r="2.7" fill="currentColor"/></svg>`:'';
   return `<article class="metric ${primary?'primary':'secondary'}"><h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">${glyph}</svg>${label}</h2><div class="value">${value}</div><div class="caption">${foot}</div>${dial}</article>`;
 }
 
@@ -42,12 +53,16 @@ function reconcile(node,fresh){
     if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;
     return;
   }
+  if(node.dataset?.animating==='collapse')return;
   const animating=node.dataset?.animating==='yes';
   const protectedAttr=name=>(animating && (name==='open'||name==='style'||name==='data-animating')) || (name==='open' && (node.classList.contains('leave-month')||node.classList.contains('leave-picker'))) || (name==='value' && node===document.activeElement);
   for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !protectedAttr(name))node.removeAttribute(name);
   for(const {name,value} of fresh.attributes)if(!protectedAttr(name)&&node.getAttribute(name)!==value)node.setAttribute(name,value);
   if(node.tagName==='INPUT')node.checked=fresh.checked;
-  if(node.tagName==='TEXTAREA' && node===document.activeElement)return;
+  if(node.tagName==='TEXTAREA'){
+    if(node===document.activeElement)return;
+    if(node.id==='reply-text'&&node.value!==replyText)node.value=replyText;
+  }
   const children=[...fresh.childNodes];
   children.forEach((child,i)=>{
     const old=node.childNodes[i];
@@ -59,9 +74,10 @@ function reconcile(node,fresh){
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 function moveIndicator(){
-  const el=tabs[tab],style=el.parentElement.style;
+  const el=tabs[tab],nav=el.parentElement,style=nav.style;
   style.setProperty('--left',el.offsetLeft+'px');
   style.setProperty('--width',el.offsetWidth+'px');
+  if(!nav.dataset.ready)requestAnimationFrame(()=>{nav.dataset.ready='1';});
 }
 window.addEventListener('resize',moveIndicator);
 document.fonts.ready.then(moveIndicator);
@@ -113,16 +129,19 @@ function draw(){
     }
     if(Phone.mode()==='jaanu' && Array.isArray(d.macReplies) && d.macReplies.length){
       const dismissed=dismissedNotes();const notes=d.macReplies.filter(item=>item && typeof item.id==='string' && typeof item.text==='string' && item.text.trim() && Number(item.at)>0 && now-Number(item.at)<12*3600000 && Number(item.at)<=now+300000 && !dismissed.includes(item.id)).slice(-5);
-      if(notes.length){html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissMacNote(this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
+      if(notes.length){html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissNoteAnimated(this,this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
     }
+    let replyComposerStatus=Phone.replyStatus();
     if(Phone.mode()==='jaanu'){
-      const lastId=Phone.replyLastId(), receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
-      const receipt=lastId&&Phone.replyStatus().startsWith('Sent')?receipts.find(r=>r.id===lastId):null;
-      const state=receipt?.status==='seen'?'Seen':receipt?.status==='delivered'?'Delivered':'';
+      const lastId=Phone.replyLastId(), rawStatus=replyComposerStatus, receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
+      const isPendingOrError=rawStatus==='Sending…'||rawStatus.startsWith('Waiting for connection')||rawStatus.startsWith('Could not')||rawStatus.startsWith('Enter up to')||rawStatus==='Check pairing code';
+      const receipt=lastId&&!isPendingOrError?receipts.find(r=>r&&r.id===lastId):null;
+      const state=(receipt?.status==='seen'||rawStatus.startsWith('Seen'))?'Seen':(receipt?.status==='delivered'||rawStatus.startsWith('Delivered'))?'Delivered':rawStatus.startsWith('Sent')?'Sent':'';
+      replyComposerStatus=state==='Seen'?'Seen by Vadu':state==='Delivered'?'Delivered to Vadu’s Mac':rawStatus;
       const typing=Number(d.vaduTypingUntil)>now;
       if(state||typing)html+=`<div class="reply-presence" role="status">${state?`<span>${safe(state)}</span>`:''}${typing?'<span>Vadu is typing…</span>':''}</div>`;
     }
-    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><div class="reply-heading"><div><h2>A note for Vadu 💌</h2><small>A little something, whenever you like.</small></div><button type="button" class="reply-open" aria-expanded="${replyOpen}" onclick="replyOpen=!replyOpen;draw()">${replyOpen?'Done':'Write'}</button></div>${replyOpen?`<div class="reply-composer"><label for="reply-text">Your message</label><div class="reply-input"><textarea id="reply-text" maxlength="320" rows="2" placeholder="Write to Vadu…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.max(104,this.scrollHeight)+'px';document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'"></textarea><small id="reply-count">${Array.from(replyText).length}/160</small></div><div class="avatar-picker-head"><span>Your avatar</span><button type="button" onclick="avatarOpen=!avatarOpen;draw()">${avatarOpen?'Done':'Choose'}</button></div><div class="avatar-current"><img src="${avatarPath(replyAvatar)}" alt=""><small>${safe(poseLabel(replyAvatar))}</small></div>${avatarOpen?`<div class="avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="replyAvatar=this.dataset.pose;draw()"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}<div class="reply-ideas-heading">Need a little inspiration? <small>Tap to use</small></div><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="replyCategory='love';draw()">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="replyCategory='miss';draw()">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="replyCategory='upset';draw()">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div><button class="btn steel reply-send" onclick="sendReply()">Send to Vadu <span aria-hidden="true">♡</span></button><small class="reply-status" role="status">${safe(Phone.replyStatus())}</small></div>`:''}</section>`;
+    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><div class="reply-heading"><div><h2>A note for Vadu 💌</h2><small>A little something, whenever you like.</small></div><button type="button" class="reply-open" aria-expanded="${replyOpen}" onclick="toggleReplyComposer()">${replyOpen?'Done':'Write'}</button></div>${replyOpen?`<div class="reply-composer"><label for="reply-text">Your message</label><div class="reply-input"><textarea id="reply-text" maxlength="320" rows="2" placeholder="Write to Vadu…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.max(104,this.scrollHeight)+'px';document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'">${safe(replyText)}</textarea><small id="reply-count">${Array.from(replyText).length}/160</small></div><div class="avatar-picker-head"><span>Your avatar</span><button type="button" onclick="toggleAvatarPicker()">${avatarOpen?'Done':'Choose'}</button></div><div class="avatar-current"><img src="${avatarPath(replyAvatar)}" alt=""><small>${safe(poseLabel(replyAvatar))}</small></div>${avatarOpen?`<div class="avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}<div class="reply-ideas-heading">Need a little inspiration? <small>Tap to use</small></div><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div><button class="btn steel reply-send" onclick="sendReply(this)">Send to Vadu <span aria-hidden="true">♡</span></button><small class="reply-status" role="status">${safe(replyComposerStatus)}</small></div>`:''}</section>`;
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
     html=heading('History','Calls by shift · All times IST');
@@ -171,16 +190,16 @@ function draw(){
     const toggle=(key,title,note)=>`<label class="setting-row" data-tour="toggle-${key}"><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`;
     html=heading('Settings','Make Cadence yours');
     if(issues.length&&!checks.hideChecklistReminder)html+=`<aside class="notice"><div><b>Some settings need attention</b><small>${issues.length} ${issues.length===1?'item':'items'} to review for reliable updates.</small></div><div class="notice-actions"><button onclick="openChecklist()">Review</button><button onclick="Phone.dismissChecklist();draw()">Don’t remind again</button></div></aside>`;
-    html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row mode-choice" aria-pressed="${!jaanu}" onclick="changeMode('vadu')"><img class="mode-avatar" src="avatars/vadu_corner.svg" alt=""><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><i class="mode-radio" aria-hidden="true"></i></button><button class="setting-row mode-choice" aria-pressed="${jaanu}" onclick="changeMode('jaanu')"><img class="mode-avatar" src="avatars/jaanu_corner.svg" alt=""><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><i class="mode-radio" aria-hidden="true"></i></button></section>`;
+    html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row mode-choice" aria-pressed="${!jaanu}" onclick="changeMode('vadu',this)"><img class="mode-avatar" src="avatars/vadu_corner.svg" alt=""><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><i class="mode-radio" aria-hidden="true"></i></button><button class="setting-row mode-choice" aria-pressed="${jaanu}" onclick="changeMode('jaanu',this)"><img class="mode-avatar" src="avatars/jaanu_corner.svg" alt=""><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><i class="mode-radio" aria-hidden="true"></i></button></section>`;
     html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b><span class="settings-indicator is-down" aria-hidden="true"></span></b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="reconnect()"><span>Connection<small>${status}</small></span><b>Reconnect</b></button>${pairing?pairForm():''}${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause</b></button>':''}</section>`;
     html+='<div class="group-title">NOTIFICATIONS</div><section class="settings-group">';
     if(jaanu){
       html+=toggle('partnerMessages','Messages from Vadu','Get a notification when Vadu sends a note.')+toggle('free','Vadu is free','Alert when Vadu finishes and the portal is idle.')+toggle('begin','Vadu is on a call','When Vadu starts working.')+toggle('stream','Stream ended','Vadu may still be working.')+toggle('reminder','Next-call reminder','Up to five minutes before the next call.')+toggle('plans','Time together','When at least an hour remains before the next known call.')+toggle('goodnight','Shift ended','Notify once when shift ends that Vadu is probably sleeping.')+toggle('rotation','Rotate messages','Use your chosen messages for finished-call alerts.');
     }else html+='<div class="setting-copy">Cadence alerts you when a call appears on the PC or work begins. Free-time and romantic alerts are off in Vadu mode.</div>';
     html+=`<label class="setting-row"><span>Quiet hours<small>Mute call alerts during these hours in this phone’s local time.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label><div class="setting-row quiet-row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div></section>`;
-    if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Call alert sound<small class="sound-selected">${soundThumb(Phone.soundLabel())}${safe(Phone.soundLabel())}</small><button class="link" onclick="soundOpen=!soundOpen;draw()">Choose sound</button></span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg></button></div>${soundOpen?`<div class="sound-list">${['Well well well','Mmm yapaapaa','Muhehehe','Uiiiaauuuiaaii'].map((name,i)=>`<button class="setting-row" onclick="Phone.selectBuiltin(${i});draw()"><span class="sound-option">${soundThumb(name)}${name}</span><b><span class="settings-indicator ${Phone.soundLabel()===name?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}<button class="setting-row" onclick="Phone.chooseSound()"><span>Choose MP3 or OGG from phone</span></button></div>`:''}</section>`;
-    if(jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><label class="setting-row"><span>Gradients<small>Blend the palette colors across surfaces.</small></span><input type="checkbox" ${Phone.gradients()?'checked':''} onchange="Phone.setGradients(this.checked);draw()"></label><div class="pastel-palette">${[['rainbow','Pastel Rainbow Fantasy'],['dreams','Pastel Dreams'],['lavender','Lavender Dream'],['cucumber','Cucumber Crush']].map(([key,name])=>`<button class="pastel-choice" data-palette="${key}" aria-pressed="${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key}" onclick="changePastel(this.dataset.palette)"><span class="palette-preview" style="background:${themeStripe(key)}"></span><span>${name}</span><b><span class="settings-indicator ${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}</div><div class="setting-subtitle">CADENCE THEMES · GRADIENTS</div><div class="pastel-palette">${[['spectrum','Spectrum'],['aurora','Aurora'],['ember','Ember'],['lagoon','Lagoon']].map(([key,name])=>`<button class="pastel-choice classic-choice" data-palette="${key}" aria-pressed="${Phone.jaanuClassic()===key}" onclick="changeClassic(this.dataset.palette)"><span class="palette-preview" style="background:${themeStripe(key)}"></span><span>${name}</span><b><span class="settings-indicator ${Phone.jaanuClassic()===key?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}</div></section>`;
-    if(!jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{const key=name.toLowerCase();return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i style="background:${themeStripe(key)}"></i>${name}</button>`;}).join('')}</div></section>`;
+    if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Call alert sound<small class="sound-selected">${soundThumb(Phone.soundLabel())}${safe(Phone.soundLabel())}</small><button class="link" onclick="toggleSoundList()">Choose sound</button></span><button class="sound" aria-label="Listen to finished alert" onclick="previewSound(this)"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg></button></div>${soundOpen?`<div class="sound-list">${['Well well well','Mmm yapaapaa','Muhehehe','Uiiiaauuuiaaii'].map((name,i)=>`<button class="setting-row" onclick="Phone.selectBuiltin(${i});draw()"><span class="sound-option">${soundThumb(name)}${name}</span><b><span class="settings-indicator ${Phone.soundLabel()===name?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}<button class="setting-row" onclick="Phone.chooseSound()"><span>Choose MP3 or OGG from phone</span></button></div>`:''}</section>`;
+    if(jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><label class="setting-row"><span>Gradients<small>Blend the palette colors across surfaces.</small></span><input type="checkbox" ${Phone.gradients()?'checked':''} onchange="toggleGradients(this.checked,this)"></label><div class="pastel-palette">${[['rainbow','Pastel Rainbow Fantasy'],['dreams','Pastel Dreams'],['lavender','Lavender Dream'],['cucumber','Cucumber Crush']].map(([key,name])=>`<button class="pastel-choice" data-palette="${key}" aria-pressed="${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key}" onclick="changePastel(this.dataset.palette,this)"><span class="palette-preview" style="background:${themeStripe(key)}"></span><span>${name}</span><b><span class="settings-indicator ${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}</div><div class="setting-subtitle">CADENCE THEMES · GRADIENTS</div><div class="pastel-palette">${[['spectrum','Spectrum'],['aurora','Aurora'],['ember','Ember'],['lagoon','Lagoon']].map(([key,name])=>`<button class="pastel-choice classic-choice" data-palette="${key}" aria-pressed="${Phone.jaanuClassic()===key}" onclick="changeClassic(this.dataset.palette,this)"><span class="palette-preview" style="background:${themeStripe(key)}"></span><span>${name}</span><b><span class="settings-indicator ${Phone.jaanuClassic()===key?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}</div></section>`;
+    if(!jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{const key=name.toLowerCase();return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme,this)"><i style="background:${themeStripe(key)}"></i>${name}</button>`;}).join('')}</div></section>`;
     html+='<div class="group-title">APP</div><section class="settings-group"><button class="setting-row" onclick="Phone.updates()"><span>Check for updates</span></button></section>';
     const fragment=document.createElement('div');fragment.innerHTML=html;
     const groups={};fragment.querySelectorAll('.group-title').forEach(title=>{groups[title.textContent]=title.nextElementSibling.outerHTML;});
@@ -215,32 +234,150 @@ function saveLeave(){
 }
 function submitPair(){const input=document.querySelector('#pair-code');if(input)Phone.submitPair(input.value);draw();}
 function reconnect(){Phone.resume();draw();}
+function animateDetails(details,targetOpen,done){
+  if(!details)return done?.();
+  if(details.dataset.animating==='yes'){
+    details.getAnimations().forEach(a=>a.cancel());
+  }
+  const summary=details.querySelector(':scope > summary');
+  if(!summary||reduced.matches){
+    details.open=targetOpen;
+    return done?.();
+  }
+  const start=details.offsetHeight;
+  details.open=targetOpen;
+  const end=details.offsetHeight;
+  if(!targetOpen)details.open=true;
+  details.dataset.animating='yes';
+  details.style.overflow='hidden';
+  const content=[...details.children].filter(el=>el!==summary);
+  content.forEach(el=>{
+    el.getAnimations().forEach(a=>a.cancel());
+    el.animate(
+      targetOpen?[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'translateY(0)'}]:[{opacity:1,transform:'translateY(0)'},{opacity:0,transform:'translateY(-4px)'}],
+      {duration:targetOpen?260:190,easing:targetOpen?'cubic-bezier(.16,1,.3,1)':'cubic-bezier(.4,0,1,1)'}
+    );
+  });
+  const anim=details.animate([{height:start+'px'},{height:end+'px'}],{duration:targetOpen?280:220,easing:targetOpen?'cubic-bezier(.16,1,.3,1)':'cubic-bezier(.4,0,1,1)'});
+  anim.onfinish=()=>{
+    details.open=targetOpen;
+    delete details.dataset.animating;
+    details.style.overflow='';
+    done?.();
+  };
+  anim.oncancel=()=>{
+    delete details.dataset.animating;
+    details.style.overflow='';
+  };
+}
 document.addEventListener('click',event=>{
   const summary=event.target.closest('summary');
   const details=summary && summary.parentElement;
-  if(!details || !(details.classList.contains('settings-disclosure')||details.classList.contains('leave-month')||details.parentElement?.classList.contains('settings-group')))return;
+  if(!details || !(details.classList.contains('settings-disclosure')||details.classList.contains('leave-month')||details.classList.contains('leave-picker')||details.parentElement?.classList.contains('settings-group')))return;
   event.preventDefault();
   if(details.dataset.animating==='yes')return;
   const open=details.open;
   if(details.classList.contains('settings-disclosure')){
-    if(!open)document.querySelectorAll('.settings-disclosure[open]').forEach(other=>{if(other!==details){other.getAnimations().forEach(a=>a.cancel());other.open=false;}});
+    if(!open)document.querySelectorAll('.settings-disclosure[open]').forEach(other=>{if(other!==details)animateDetails(other,false);});
     settingsPage=open?'':details.dataset.setting;
   }
   if(details.parentElement?.classList.contains('settings-group')&&!details.classList.contains('settings-disclosure'))checklistOpen=!open;
-  if(reduced.matches){details.open=!open;return;}
-  const start=details.offsetHeight;
-  if(!open)details.open=true;
-  const end=open?summary.offsetHeight:details.scrollHeight;
-  details.dataset.animating='yes';details.style.overflow='hidden';
-  const anim=details.animate([{height:start+'px'},{height:end+'px'}],{duration:280,easing:'cubic-bezier(.2,.8,.2,1)'});
-  anim.onfinish=()=>{details.open=!open;delete details.dataset.animating;details.style.overflow='';};
-  anim.oncancel=()=>{delete details.dataset.animating;details.style.overflow='';};
+  animateDetails(details,!open);
 });
+function animatePanelOpen(selector){
+  if(reduced.matches)return;
+  const el=document.querySelector(selector);
+  if(!el)return;
+  el.getAnimations().forEach(a=>a.cancel());
+  const end=el.scrollHeight;
+  el.dataset.animating='yes';
+  el.style.overflow='hidden';
+  const anim=el.animate(
+    [{height:'0px',opacity:0,transform:'translateY(-6px)'},{height:end+'px',opacity:1,transform:'translateY(0)'}],
+    {duration:260,easing:'cubic-bezier(.16,1,.3,1)'}
+  );
+  anim.onfinish=()=>{delete el.dataset.animating;el.style.overflow='';};
+  anim.oncancel=()=>{delete el.dataset.animating;el.style.overflow='';};
+}
+function animatePanelClose(selector,done){
+  const el=document.querySelector(selector);
+  if(!el||reduced.matches)return done();
+  if(el.dataset.animating==='collapse')return;
+  el.getAnimations().forEach(a=>a.cancel());
+  const start=el.offsetHeight;
+  el.dataset.animating='collapse';
+  el.style.overflow='hidden';
+  const anim=el.animate(
+    [{height:start+'px',opacity:1,transform:'translateY(0)'},{height:'0px',opacity:0,transform:'translateY(-4px)'}],
+    {duration:200,easing:'cubic-bezier(.4,0,1,1)'}
+  );
+  anim.onfinish=()=>{delete el.dataset.animating;el.style.overflow='';done();};
+  anim.oncancel=()=>{delete el.dataset.animating;el.style.overflow='';};
+}
+function dismissNoteAnimated(btn,id){
+  const item=btn?.closest('.partner-note-item');
+  if(!item||reduced.matches)return dismissMacNote(id);
+  if(item.dataset.animating==='collapse')return;
+  item.dataset.animating='collapse';
+  const h=item.offsetHeight;
+  const anim=item.animate(
+    [{height:h+'px',opacity:1,transform:'translateX(0)',paddingTop:'10px',paddingBottom:'10px'},{height:'0px',opacity:0,transform:'translateX(16px)',paddingTop:'0px',paddingBottom:'0px'}],
+    {duration:220,easing:'cubic-bezier(.4,0,1,1)'}
+  );
+  anim.onfinish=()=>{delete item.dataset.animating;dismissMacNote(id);};
+  anim.oncancel=()=>{delete item.dataset.animating;dismissMacNote(id);};
+}
+function toggleReplyComposer(){
+  if(replyOpen){animatePanelClose('.reply-composer',()=>{replyOpen=false;draw();});return;}
+  replyOpen=true;draw();animatePanelOpen('.reply-composer');
+}
+function toggleAvatarPicker(){
+  if(avatarOpen){animatePanelClose('.avatar-picker',()=>{avatarOpen=false;draw();});return;}
+  avatarOpen=true;draw();animatePanelOpen('.avatar-picker');
+}
+function selectAvatarPose(pose){
+  if(replyAvatar===pose)return;
+  replyAvatar=pose;draw();
+  if(!reduced.matches)document.querySelector('.avatar-current img')?.animate([{transform:'scale(.84)',opacity:.6},{transform:'scale(1)',opacity:1}],{duration:240,easing:'cubic-bezier(.16,1,.3,1)'});
+}
+function setReplyCategory(cat){
+  if(replyCategory===cat)return;
+  replyCategory=cat;draw();
+  if(!reduced.matches)document.querySelector('.reply-presets')?.animate([{opacity:.35,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:200,easing:'cubic-bezier(.16,1,.3,1)'});
+}
+function toggleSoundList(){
+  if(soundOpen){animatePanelClose('.sound-list',()=>{soundOpen=false;draw();});return;}
+  soundOpen=true;draw();animatePanelOpen('.sound-list');
+}
+function previewSound(btn){
+  Phone.listen();
+  if(btn&&!reduced.matches){
+    btn.animate([{transform:'scale(.9)'},{transform:'scale(1.07)'},{transform:'scale(1)'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+    btn.querySelector('svg')?.animate([{transform:'scale(.85)'},{transform:'scale(1.15)'},{transform:'scale(1)'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+  }
+}
+function runThemeTransition(apply,el){
+  if(!document.startViewTransition||reduced.matches)return apply();
+  const rect=el?.getBoundingClientRect?.();
+  const x=rect?rect.left+rect.width/2:innerWidth/2;
+  const y=rect?rect.top+rect.height/2:innerHeight/2;
+  const r=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y));
+  document.documentElement.dataset.dir='theme';
+  const vt=document.startViewTransition(apply);
+  vt.ready?.then(()=>{
+    document.documentElement.animate(
+      {clipPath:[`circle(0px at ${x}px ${y}px)`,`circle(${r}px at ${x}px ${y}px)`]},
+      {duration:480,easing:'cubic-bezier(.16,1,.3,1)',pseudoElement:'::view-transition-new(root)'}
+    );
+  }).catch(()=>{});
+  vt.finished?.finally(()=>{if(document.documentElement.dataset.dir==='theme')delete document.documentElement.dataset.dir;}).catch(()=>{});
+}
 function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
-function changeMode(mode){Phone.setMode(mode);draw();maybeTour();}
-function changePastel(name){Phone.setJaanuClassic('');Phone.applyJaanuTheme(name);draw();}
-function changeClassic(name){Phone.setJaanuClassic(name);Phone.setGradients(true);draw();}
+function changeMode(mode,el){if(Phone.mode()===mode)return;runThemeTransition(()=>{Phone.setMode(mode);draw();},el);maybeTour();}
+function changePastel(name,el){runThemeTransition(()=>{Phone.setJaanuClassic('');Phone.applyJaanuTheme(name);draw();},el);}
+function changeClassic(name,el){runThemeTransition(()=>{Phone.setJaanuClassic(name);Phone.setGradients(true);draw();},el);}
+function toggleGradients(enabled,el){runThemeTransition(()=>{Phone.setGradients(enabled);draw();},el);}
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
 function editRotation(){openMessageEditor('rotation');}
 function editStartMessage(){openMessageEditor('start');}
@@ -254,29 +391,67 @@ function openMessageEditor(kind){
  overlay.innerHTML='<div class="message-editor" role="dialog" aria-modal="true" aria-labelledby="message-editor-title"><div class="message-editor-head"><h2 id="message-editor-title"></h2><button type="button" class="message-editor-close" aria-label="Close">×</button></div><p></p><textarea aria-label="Message" spellcheck="true"></textarea><div class="message-editor-actions"><button type="button" class="message-editor-cancel">Cancel</button><button type="button" class="message-editor-save">Save</button></div></div>';
  overlay.querySelector('h2').textContent=title;overlay.querySelector('p').textContent=rotation?'One message per line. Cadence rotates through them when Vadu is free.':'Choose the text you want to see in the notification.';
  const field=overlay.querySelector('textarea');field.value=value||'';field.rows=rotation?4:2;field.maxLength=rotation?1200:120;field.addEventListener('input',()=>{if(!rotation)field.value=Array.from(field.value).slice(0,60).join('')});
- const dismiss=()=>overlay.remove();overlay.querySelector('.message-editor-close').onclick=dismiss;overlay.querySelector('.message-editor-cancel').onclick=dismiss;overlay.onclick=e=>{if(e.target===overlay)dismiss()};
+ const dismiss=()=>{
+   if(overlay.dataset.closing==='yes')return;
+   if(reduced.matches){overlay.remove();return;}
+   overlay.dataset.closing='yes';
+   overlay.querySelector('.message-editor')?.animate([{opacity:1,transform:'translateY(0) scale(1)'},{opacity:0,transform:'translateY(10px) scale(.97)'}],{duration:180,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'});
+   const out=overlay.animate([{opacity:1},{opacity:0}],{duration:180,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'});
+   out.onfinish=()=>overlay.remove();
+ };
+ overlay.querySelector('.message-editor-close').onclick=dismiss;overlay.querySelector('.message-editor-cancel').onclick=dismiss;overlay.onclick=e=>{if(e.target===overlay)dismiss()};
  overlay.querySelector('.message-editor-save').onclick=()=>{if(rotation)Phone.rotationMessages(field.value);else if(kind==='start')Phone.startMessage(field.value);else Phone.message(field.value);dismiss();draw()};
  document.body.appendChild(overlay);field.focus();
 }
-function changeTheme(name){
-  const apply=()=>{Phone.applyTheme(name);draw();};
-  if(document.startViewTransition&&!reduced.matches)document.startViewTransition(apply);
-  else apply();
+function changeTheme(name,el){
+  if(Phone.theme()===name)return;
+  runThemeTransition(()=>{Phone.applyTheme(name);draw();},el);
 }
 function select(i,instant){
   const changed=tab!==i, direction=instant?0:Math.sign(i-tab);
   tab=i;moveIndicator();tabs.forEach((b,k)=>b.setAttribute('aria-selected',k===i));draw();
   if(!instant||changed)window.scrollTo(0,0);
-  if(direction&&!reduced.matches)main.animate([{opacity:.25,transform:'translateX('+direction*16+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:300,easing:'cubic-bezier(.16,1,.3,1)'});
+  if(direction&&!reduced.matches){
+    main.getAnimations().forEach(a=>a.cancel());
+    main.classList.remove('view-enter');void main.offsetWidth;main.classList.add('view-enter');
+    const anim=main.animate([{opacity:.15,transform:'translateX('+direction*18+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:290,easing:'cubic-bezier(.16,1,.3,1)'});
+    anim.onfinish=()=>main.classList.remove('view-enter');
+    anim.oncancel=()=>main.classList.remove('view-enter');
+  }
 }
 tabs.forEach((b,i)=>b.onclick=()=>select(i));
 document.querySelector('.mark').onclick=()=>select(0);
 select(0);setInterval(draw,1000);setTimeout(maybeTour,500);
 
-function chooseLeaveType(type){selectedLeaveType=type;const picker=document.querySelector('.leave-picker');if(picker)picker.open=false;draw();}
+function chooseLeaveType(type){
+  selectedLeaveType=type;
+  const picker=document.querySelector('.leave-picker');
+  if(!picker){draw();return;}
+  const label=picker.querySelector('summary span');
+  if(label)label.textContent=type==='paid_leave'?'Paid leave':'Unpaid leave';
+  picker.querySelectorAll('.leave-options button').forEach(b=>b.setAttribute('aria-pressed',b.getAttribute('onclick')?.includes(type)?'true':'false'));
+  animateDetails(picker,false,draw);
+}
 
-function pickReply(i){replyText=replyPresets[i];const t=document.querySelector('#reply-text');if(t)t.value=replyText;const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';}
-function sendReply(){const t=document.querySelector('#reply-text');if(t)replyText=t.value;Phone.sendReply(replyText,replyAvatar);draw();}
+function pickReply(i){
+  replyText=replyPresets[i];
+  const t=document.querySelector('#reply-text');
+  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.max(104,t.scrollHeight)+'px';}
+  const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';
+  if(!reduced.matches)document.querySelector('.reply-input')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+}
+function sendReply(btn){
+  const t=document.querySelector('#reply-text');
+  if(t)replyText=t.value;
+  if(Phone.sendReply(replyText,replyAvatar)){
+    replyText='';
+    if(t){t.value='';t.style.height='';}
+    const n=document.querySelector('#reply-count');
+    if(n)n.textContent='0/160';
+  }
+  if(btn&&!reduced.matches)btn.animate([{transform:'scale(.96)'},{transform:'scale(1.01)'},{transform:'scale(1)'}],{duration:260,easing:'cubic-bezier(.16,1,.3,1)'});
+  draw();
+}
 
 const tourSteps={
  jaanu:[
@@ -342,15 +517,21 @@ function positionTourSpotlight(){
 function closeTour(){
  try{localStorage.setItem('cadence-tour-v1-'+tourMode,'done')}catch(e){}
  document.body.classList.remove('tour-active');
- document.querySelector('#cadence-tour')?.remove();
+ const overlay=document.querySelector('#cadence-tour');
  if(tourKeyHandler){document.removeEventListener('keydown',tourKeyHandler);tourKeyHandler=null}
  if(tourResizeHandler){window.removeEventListener('resize',tourResizeHandler);tourResizeHandler=null}
  if(tourScrollHandler){window.removeEventListener('scroll',tourScrollHandler);tourScrollHandler=null}
  if(tourPopHandler){window.removeEventListener('popstate',tourPopHandler);tourPopHandler=null}
  if(tourStatePushed){tourStatePushed=false;history.back()}
  tourReturnFocus?.focus?.();tourReturnFocus=null
+ if(overlay){
+   if(reduced.matches){overlay.remove();return;}
+   overlay.querySelector('.tour-card')?.animate([{opacity:1,transform:'translateY(0) scale(1)'},{opacity:0,transform:'translateY(10px) scale(.97)'}],{duration:180,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'});
+   const out=overlay.animate([{opacity:1},{opacity:0}],{duration:180,easing:'cubic-bezier(.4,0,1,1)',fill:'forwards'});
+   out.onfinish=()=>overlay.remove();
+ }
 }
-function renderTour(){
+function renderTour(dir=0){
  if(tourKeyHandler){document.removeEventListener('keydown',tourKeyHandler);tourKeyHandler=null}
  document.body.classList.add('tour-active');
  main.getAnimations?.().forEach(a=>a.cancel());
@@ -358,15 +539,24 @@ function renderTour(){
  const steps=tourSteps[tourMode],step=steps[tourIndex];
  settingsPage=step[3]?.includes('PERSONAL TOUCHES')?'PERSONAL TOUCHES':step[3]?.includes('NOTIFICATIONS')?'NOTIFICATIONS':step[3]?.includes('APPEARANCE')?'APPEARANCE':step[3]?.includes('CONNECTION')?'CONNECTION':'';
  select(step[0],true);
- document.querySelector('#cadence-tour')?.remove();
  const target=findTourTarget(step);
  if(target){
   if(target.closest('nav'))window.scrollTo(0,0);
   else target.scrollIntoView({block:'center',behavior:'instant'});
  }
- const el=document.createElement('div');el.id='cadence-tour';el.className='tour-overlay';
- el.innerHTML=`<div class="tour-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="tour-title"><div class="tour-meta">${tourIndex+1} / ${steps.length}<button aria-label="Close tour" onclick="closeTour()">×</button></div><h2 id="tour-title">${safe(step[1])}</h2><p>${safe(step[2])}</p><div class="tour-actions"><button onclick="closeTour()">Skip</button>${tourIndex?'<button onclick="tourIndex--;renderTour()">Back</button>':''}<button class="tour-next" onclick="${tourIndex===steps.length-1?'closeTour()':'tourIndex++;renderTour()'}">${tourIndex===steps.length-1?'Done':'Next'}</button></div></div>`;
- document.body.appendChild(el);el.querySelector('.tour-card').focus({preventScroll:true});
+ let el=document.querySelector('#cadence-tour');
+ const isNew=!el;
+ if(isNew){
+  el=document.createElement('div');el.id='cadence-tour';el.className='tour-overlay';
+  el.innerHTML='<div class="tour-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="tour-title"></div>';
+  document.body.appendChild(el);
+ }
+ const card=el.querySelector('.tour-card');
+ card.innerHTML=`<div class="tour-meta">${tourIndex+1} / ${steps.length}<button aria-label="Close tour" onclick="closeTour()">×</button></div><h2 id="tour-title">${safe(step[1])}</h2><p>${safe(step[2])}</p><div class="tour-actions"><button onclick="closeTour()">Skip</button>${tourIndex?'<button onclick="tourIndex--;renderTour(-1)">Back</button>':''}<button class="tour-next" onclick="${tourIndex===steps.length-1?'closeTour()':'tourIndex++;renderTour(1)'}">${tourIndex===steps.length-1?'Done':'Next'}</button></div>`;
+ if(!isNew&&dir&&!reduced.matches){
+  card.animate([{opacity:.35,transform:`translateX(${dir*14}px)`},{opacity:1,transform:'translateX(0)'}],{duration:220,easing:'cubic-bezier(.16,1,.3,1)'});
+ }
+ card.focus({preventScroll:true});
  positionTourSpotlight();
  tourKeyHandler=e=>{if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();closeTour();return}if(e.key==='Tab'){const f=[...el.querySelectorAll('button')],i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}};
  document.addEventListener('keydown',tourKeyHandler);

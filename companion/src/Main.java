@@ -5,10 +5,14 @@ import android.content.*;
 import android.os.*;
 import android.net.Uri;
 import android.provider.Settings;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.OutputStream;
@@ -22,12 +26,37 @@ import android.webkit.*;
 import android.widget.*;
 
 public class Main extends Activity {
+    private static final String REPLY_AVATAR_PATTERN = "corner|side|bottom|top|tilt|closeup|half|booth_heart|booth_surprised|booth_worried|booth_question|booth_thought|booth_soft";
+    private static final Object REPLY_LOCK = new Object();
+    private static final ScheduledExecutorService REPLY_WORKER = Executors.newSingleThreadScheduledExecutor();
+    private static ScheduledFuture<?> replyRetryTask = null;
+    private static int replyRetryAttempts = 0;
     private final ExecutorService leaveWorker=Executors.newSingleThreadExecutor();
+    private final Handler foregroundHandler=new Handler(Looper.getMainLooper());
+    private boolean resumed=false;
+    private final Runnable foregroundRefresh=new Runnable(){
+        @Override public void run(){
+            if(!resumed)return;
+            if(prefs.contains("code")&&prefs.getBoolean("run",false)){
+                if(!Monitor.running)Monitor.refreshOnce(Main.this);
+            }
+            foregroundHandler.postDelayed(this,3000L);
+        }
+    };
     WebView page;
     SharedPreferences prefs;
     public void onCreate(Bundle b) {
         super.onCreate(b);
         prefs=getSharedPreferences("live",0);
+        if(!prefs.getBoolean("defaultsV2Migrated",false)){
+            SharedPreferences.Editor ed=prefs.edit().putBoolean("defaultsV2Migrated",true);
+            String qs=prefs.getString("quietStart",""), qe=prefs.getString("quietEnd","");
+            if(!prefs.contains("quiet")||("22:00".equals(qs)&&"07:00".equals(qe)))
+                ed.putBoolean("quiet",true).putString("quietStart","00:00").putString("quietEnd","06:00");
+            if(!prefs.contains("plans"))ed.putBoolean("plans",true);
+            if(!prefs.contains("rotation"))ed.putBoolean("rotation",true);
+            ed.apply();
+        }
         if(!prefs.contains("mode")){
             String maker=android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT);
             if(maker.contains("nothing"))prefs.edit().putString("mode","vadu").apply();
@@ -75,7 +104,16 @@ public class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        resumed=true;
         if(prefs.getBoolean("run",false))syncMonitoring();
+        if(prefs.contains("code"))flushPendingReplies(this);
+        foregroundHandler.removeCallbacks(foregroundRefresh);
+        foregroundHandler.postDelayed(foregroundRefresh,3000L);
+    }
+    @Override protected void onPause(){
+        resumed=false;
+        foregroundHandler.removeCallbacks(foregroundRefresh);
+        super.onPause();
     }
     @Override public void onBackPressed(){
         page.evaluateJavascript("(typeof settingsPage !== 'undefined' && settingsPage) ? (settingsNavigate(''), true) : false", result->{
@@ -102,7 +140,7 @@ public class Main extends Activity {
             o.put("restricted",activity.isBackgroundRestricted());
             o.put("monitor",prefs.getBoolean("run",false));
             o.put("paired",prefs.contains("code"));
-            o.put("quiet",prefs.getBoolean("quiet",false));
+            o.put("quiet",prefs.getBoolean("quiet",true));
             o.put("quietStart",prefs.getString("quietStart","00:00"));
             o.put("quietEnd",prefs.getString("quietEnd","06:00"));
             o.put("message",prefs.getString("message","Vadu is free now"));
@@ -219,34 +257,138 @@ public class Main extends Activity {
             finally{if(conn!=null)conn.disconnect();}
         });
     }
+    static JSONArray readPendingReplies(SharedPreferences prefs){
+        try{return new JSONArray(prefs.getString("pendingReplies","[]"));}
+        catch(Exception ignored){return new JSONArray();}
+    }
+    static boolean hasPendingReply(SharedPreferences prefs,String id){
+        if(id==null||id.isEmpty())return false;
+        synchronized(REPLY_LOCK){
+            JSONArray queue=readPendingReplies(prefs);
+            for(int i=0;i<queue.length();i++){
+                JSONObject item=queue.optJSONObject(i);
+                if(item!=null&&id.equals(item.optString("id")))return true;
+            }
+            return false;
+        }
+    }
+    private static void removePendingReplyHead(SharedPreferences prefs,String expectedId){
+        synchronized(REPLY_LOCK){
+            JSONArray queue=readPendingReplies(prefs);
+            if(queue.length()==0)return;
+            if(expectedId!=null){
+                JSONObject first=queue.optJSONObject(0);
+                if(first==null||!expectedId.equals(first.optString("id")))return;
+            }
+            JSONArray next=new JSONArray();
+            for(int i=1;i<queue.length();i++)next.put(queue.opt(i));
+            prefs.edit().putString("pendingReplies",next.toString()).apply();
+        }
+    }
+    private static void scheduleReplyRetry(Context app,SharedPreferences prefs,String id){
+        if(id.equals(prefs.getString("replyLastId","")))
+            prefs.edit().putString("replyStatus","Waiting for connection · retrying…").apply();
+        int[] delays={2,4,8,15,30};
+        int delay=delays[Math.min(replyRetryAttempts,delays.length-1)];
+        replyRetryAttempts++;
+        replyRetryTask=REPLY_WORKER.schedule(()->flushPendingReplies(app),delay,TimeUnit.SECONDS);
+    }
+    static void flushPendingReplies(Context context){
+        final Context app=context.getApplicationContext();
+        REPLY_WORKER.execute(()->{
+            if(replyRetryTask!=null){
+                replyRetryTask.cancel(false);
+                replyRetryTask=null;
+            }
+            SharedPreferences prefs=app.getSharedPreferences("live",0);
+            while(true){
+                JSONObject head;
+                synchronized(REPLY_LOCK){
+                    JSONArray queue=readPendingReplies(prefs);
+                    if(queue.length()==0){replyRetryAttempts=0;return;}
+                    head=queue.optJSONObject(0);
+                }
+                if(head==null||head.optString("id","").isEmpty()||head.optString("text","").isEmpty()){
+                    removePendingReplyHead(prefs,null);
+                    continue;
+                }
+                String id=head.optString("id");
+                String code=prefs.getString("code","");
+                if(code.isEmpty()){
+                    if(id.equals(prefs.getString("replyLastId","")))
+                        prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();
+                    return;
+                }
+                HttpURLConnection conn=null;
+                try{
+                    JSONObject payload=new JSONObject()
+                        .put("id",id)
+                        .put("text",head.optString("text"))
+                        .put("avatar",head.optString("avatar","booth_heart"))
+                        .put("at",head.optLong("at",System.currentTimeMillis()));
+                    byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
+                    Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+                    aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
+                    JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
+                    conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/replies").openConnection();
+                    conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
+                    conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
+                    try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
+                    int status=conn.getResponseCode();
+                    if(status==200||status==201||status==204){
+                        removePendingReplyHead(prefs,id);
+                        replyRetryAttempts=0;
+                        if(id.equals(prefs.getString("replyLastId",""))){
+                            prefs.edit().putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
+                            Monitor.syncReplyReceipts(prefs,Monitor.readSavedData(prefs));
+                        }
+                        continue;
+                    }
+                    if(status==403){
+                        if(id.equals(prefs.getString("replyLastId","")))
+                            prefs.edit().putString("replyStatus","Check pairing code").apply();
+                        return;
+                    }
+                    if(status==400||status==413){
+                        removePendingReplyHead(prefs,id);
+                        replyRetryAttempts=0;
+                        if(id.equals(prefs.getString("replyLastId","")))
+                            prefs.edit().putString("replyStatus","Could not send message").apply();
+                        continue;
+                    }
+                    scheduleReplyRetry(app,prefs,id);
+                    return;
+                }catch(Exception e){
+                    scheduleReplyRetry(app,prefs,id);
+                    return;
+                }finally{if(conn!=null)conn.disconnect();}
+            }
+        });
+    }
     @JavascriptInterface public String replyStatus(){return prefs.getString("replyStatus","");}
     @JavascriptInterface public String replyLastId(){return prefs.getString("replyLastId","");}
-    @JavascriptInterface public void sendReply(String text,String avatar){
-        if(!"jaanu".equals(mode()))return;
-        String value=text.trim(), code=prefs.getString("code","");
-        if(avatar==null || !avatar.matches("corner|side|bottom|top|tilt|closeup|half|booth_heart|booth_surprised|booth_worried|booth_question|booth_thought|booth_soft"))avatar="booth_heart";
-        final String chosenAvatar=avatar;
-        if(value.isEmpty() || value.codePointCount(0,value.length())>160 || code.isEmpty()){
-            prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();return;
+    @JavascriptInterface public boolean sendReply(String text,String avatar){
+        if(!"jaanu".equals(mode()))return false;
+        String value=text==null?"":text.replace("\r\n","\n").replace("\r","\n").trim();
+        String code=prefs.getString("code","");
+        if(avatar==null||!avatar.matches(REPLY_AVATAR_PATTERN))avatar="booth_heart";
+        if(value.isEmpty()||value.codePointCount(0,value.length())>160||code.isEmpty()){
+            prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();
+            return false;
         }
-        prefs.edit().putString("replyStatus","Sending…").apply();
-        leaveWorker.execute(()->{
-            HttpURLConnection conn=null;
+        String id=UUID.randomUUID().toString();
+        long at=System.currentTimeMillis();
+        synchronized(REPLY_LOCK){
+            JSONArray queue=readPendingReplies(prefs);
             try{
-                JSONObject payload=new JSONObject().put("id",UUID.randomUUID().toString()).put("text",value).put("avatar",chosenAvatar).put("at",System.currentTimeMillis());
-                byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
-                Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
-                aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
-                JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
-                conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/replies").openConnection();
-                conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
-                conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
-                try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
-                if(conn.getResponseCode()!=201)throw new java.io.IOException();
-                prefs.edit().putString("replyLastId",payload.getString("id")).putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
-            }catch(Exception e){prefs.edit().putString("replyStatus","Could not send. Please try again.").apply();}
-            finally{if(conn!=null)conn.disconnect();}
-        });
+                queue.put(new JSONObject().put("id",id).put("text",value).put("avatar",avatar).put("at",at));
+            }catch(Exception ignored){
+                return false;
+            }
+            prefs.edit().putString("pendingReplies",queue.toString()).putString("replyLastId",id).putLong("replyLastAt",at).putString("replyStatus","Sending…").apply();
+        }
+        flushPendingReplies(this);
+        return true;
     }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String jaanuClassic(){return prefs.getString("jaanuClassic","");}
@@ -306,9 +448,9 @@ public class Main extends Activity {
         }catch(Exception e){return "{}";}
     }
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
-    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages")||key.equals("goodnight"));}
+    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages")||key.equals("goodnight")||key.equals("plans")||key.equals("rotation"));}
     @JavascriptInterface public void toggle(String key,boolean value){
-        if(key.matches("free|stream|begin|reminder|rotation|goodnight|plans")) prefs.edit().putBoolean(key,value).apply();
+        if(key.matches("free|stream|begin|reminder|rotation|goodnight|plans|partnerMessages")) prefs.edit().putBoolean(key,value).apply();
     }
     @JavascriptInterface public void stop(){
         runOnUiThread(()->{
@@ -332,7 +474,8 @@ public class Main extends Activity {
                 .remove("data").putString("status","Connecting…").apply();
             start();
             PushService.register(this);
+            flushPendingReplies(this);
         });
     }
-    public void onDestroy(){page.destroy(); super.onDestroy();}
+    public void onDestroy(){resumed=false; foregroundHandler.removeCallbacks(foregroundRefresh); page.destroy(); super.onDestroy();}
 }
