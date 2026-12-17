@@ -61,6 +61,13 @@ public class Monitor extends Service {
         if(prefs.getBoolean(key,free) && !inQuietHours()) manager.notify(id,notification(free?Sounds.channel(this):"events",title,line)
             .setAutoCancel(true).build());
     }
+    String finishedTitle(){
+        if(!prefs.getBoolean("rotation",false))return prefs.getString("message","Call finished · Idle now");
+        String[] messages=prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️").split("\\n");
+        int index=Math.floorMod(prefs.getInt("rotationIndex",0),messages.length);
+        prefs.edit().putInt("rotationIndex",index+1).apply();
+        return messages[index];
+    }
     void poll(){
         HttpURLConnection c=null;
         try{
@@ -90,7 +97,7 @@ public class Monitor extends Service {
         if(!online){offline("HUD offline");return;}
         if(old.has("finished") && finish>old.optLong("finished") && start==0
                 && System.currentTimeMillis()-finish<120000)
-            alert("free",2,prefs.getString("message","Call finished · Idle now"),"Portal idle since "+time(finish)+" · "+detail(d));
+            alert("free",2,finishedTitle(),"Portal idle since "+time(finish)+" · "+detail(d));
         if(start>0 && old.optBoolean("online")){
             if(old.optLong("start")!=start)alert("begin",3,prefs.getString("startMessage","On call"),detail(d));
             if(d.optBoolean("ended") && !old.optBoolean("ended"))
@@ -101,6 +108,29 @@ public class Monitor extends Service {
                 && prefs.getLong("reminded",0)!=next && prefs.getBoolean("reminder",false)){
             prefs.edit().putLong("reminded",next).apply();
             alert("reminder",6,"A little time together", "Next call at "+time(next));
+        }
+        if(start==0 && next>0 && remaining>=60*60000L && prefs.getBoolean("plans",false)
+                && prefs.getLong("plansNext",0)!=next && !inQuietHours()){
+            prefs.edit().putLong("plansNext",next).apply();
+            alert("plans",7,"Time for us? ❤️","Free until the next call at "+time(next));
+        }
+        // A shift-end alert uses the configured end time in IST. It does not predict future calls.
+        if(start==0 && prefs.getBoolean("goodnight",false) && !inQuietHours()){
+            Calendar now=Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"));
+            String end=d.optString("shiftEnd","04:00");
+            if(end.matches("([01][0-9]|2[0-3]):[0-5][0-9]")){
+                Calendar shift=(Calendar)now.clone();
+                int hour=now.get(Calendar.HOUR_OF_DAY);
+                if(hour<5)shift.add(Calendar.DAY_OF_MONTH,-1);
+                int eh=Integer.parseInt(end.substring(0,2)), em=Integer.parseInt(end.substring(3,5));
+                if(eh<5)shift.add(Calendar.DAY_OF_MONTH,1);
+                shift.set(Calendar.HOUR_OF_DAY,eh);shift.set(Calendar.MINUTE,em);shift.set(Calendar.SECOND,0);shift.set(Calendar.MILLISECOND,0);
+                long endTime=shift.getTimeInMillis(), current=System.currentTimeMillis();
+                if(current>=endTime && current-endTime<2*60*60*1000L && prefs.getLong("goodnightShift",0)!=endTime){
+                    prefs.edit().putLong("goodnightShift",endTime).apply();
+                    alert("goodnight",8,"Goodnight ❤️","The scheduled shift has ended and he is idle.");
+                }
+            }
         }
         manager.notify(1,notification("live",start>0?"On call":"Idle",detail(d))
             .setWhen(start>0?start:d.optLong("idle")).setShowWhen(true).setUsesChronometer(true)

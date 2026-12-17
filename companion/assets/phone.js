@@ -111,12 +111,13 @@ function draw(){
       check('Battery optimization',checks.battery,'Allow background activity for more reliable updates.',"Phone.openSettings('battery')",'Settings')+
       check('Background restriction',!checks.restricted,checks.restricted?'Background activity is restricted.':'No Android background restriction detected.',"Phone.openSettings('app')",'Settings')+
       '</section><section>'+
-      [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.'],['reminder','Next-call reminder','A gentle reminder up to five minutes before the next call.']].map(([key,title,note])=>
+      [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.'],['reminder','Next-call reminder','A gentle reminder up to five minutes before the next call.'],['rotation','Rotate finished-call messages','Cycle through your own messages when a call finishes.'],['goodnight','Goodnight after the shift','When the scheduled shift has ended and he is idle.'],['plans','A little time together','When at least an hour remains until the next known call.']].map(([key,title,note])=>
       `<label><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`).join('')+
       `<label><span>Quiet hours<small>Pause call alerts during these hours, using this phone’s local time. The live timer continues.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label>
       <div class="row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div>
       <div class="row"><span>Call-start message<small>Choose a message for when work begins.</small></span><button class="link" onclick="editStartMessage()">Edit</button></div>
       <label><span>Heart on the widget<small>Show a heart when he is idle.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label>
+      <div class="row"><span>Rotating messages<small>One message per line. Used when rotation is on.</small></span><button class="link" onclick="editRotation()">Edit</button></div>
       <div class="row"><span>Finished-call message<small>Choose the words shown in the notification.</small></span><button class="link" onclick="editMessage()">Edit</button></div>
       <div class="row"><div>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small>
       <button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>
@@ -136,6 +137,7 @@ function draw(){
   }
 }
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
+function editRotation(){Phone.editRotation();}
 function editStartMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Call-start message',c.startMessage);if(v!==null){Phone.startMessage(v);draw();}}
 function editMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Finished-call message',c.message);if(v!==null){Phone.message(v);draw();}}
 function changeTheme(name){

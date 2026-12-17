@@ -45,7 +45,8 @@ def snapshot(data, now):
         a, b = calls.get(key, (start, end))
         calls[key] = min(a, start), max(b, end)
     result = dict(seen=seen, finished=data.get("finished", 0), online=online, calls=sorted(calls.values(), reverse=True),
-                  leave=leave(data.get('ledger', {}), local(now).date().isoformat()))
+                  leave=leave(data.get('ledger', {}), local(now).date().isoformat()),
+                  shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
     if online:
         for key in ('start', 'idle', 'next', 'left', 'mine', 'ended', 'low', 'high'):
             value = p.get(key)

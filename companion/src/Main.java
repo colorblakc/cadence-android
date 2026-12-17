@@ -71,6 +71,7 @@ public class Main extends Activity {
             o.put("quietEnd",prefs.getString("quietEnd","07:00"));
             o.put("message",prefs.getString("message","Call finished · Idle now"));
             o.put("startMessage",prefs.getString("startMessage","On call"));
+            o.put("rotationMessages",prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
             o.put("heart",prefs.getBoolean("heart",true));
             return o.toString();
         }catch(Exception e){return "{}";}
@@ -99,6 +100,29 @@ public class Main extends Activity {
         String trimmed=value.trim();
         if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
         prefs.edit().putString("message",trimmed.isEmpty()?"Call finished · Idle now":trimmed).apply();
+    }
+    @JavascriptInterface public void editRotation(){
+        runOnUiThread(()->{
+            EditText field=new EditText(this);
+            field.setSingleLine(false);
+            field.setMinLines(3);
+            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            field.setText(prefs.getString("rotationMessages","He’s free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
+            new AlertDialog.Builder(this).setTitle("Finished-call messages").setMessage("One message per line")
+                .setView(field).setNegativeButton("Cancel",null)
+                .setPositiveButton("Save",(dialog,id)->rotationMessages(field.getText().toString())).show();
+        });
+    }
+    @JavascriptInterface public void rotationMessages(String value){
+        StringBuilder clean=new StringBuilder();
+        for(String line:value.split("\\n")){
+            line=line.trim();
+            if(line.isEmpty())continue;
+            if(clean.length()>0)clean.append("\n");
+            clean.append(line.length()>60?line.substring(0,60):line);
+            if(clean.length()>600)break;
+        }
+        if(clean.length()>0)prefs.edit().putString("rotationMessages",clean.toString()).apply();
     }
     @JavascriptInterface public void startMessage(String value){
         String trimmed=value.trim();
@@ -133,7 +157,7 @@ public class Main extends Activity {
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
     @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free"));}
     @JavascriptInterface public void toggle(String key,boolean value){
-        if(key.matches("free|stream|begin|reminder")) prefs.edit().putBoolean(key,value).apply();
+        if(key.matches("free|stream|begin|reminder|rotation|goodnight|plans")) prefs.edit().putBoolean(key,value).apply();
     }
     @JavascriptInterface public void stop(){
         runOnUiThread(()->{
