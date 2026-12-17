@@ -29,6 +29,7 @@ public class Main extends Activity {
         page.addJavascriptInterface(this,"Phone");
         setContentView(page);
         page.loadUrl("file:///android_asset/index.html");
+        if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
         Updater.check(this,false);
         if(prefs.getBoolean("run",false)) start();
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -72,22 +73,19 @@ public class Main extends Activity {
             LinearLayout form=new LinearLayout(this);
             form.setOrientation(LinearLayout.VERTICAL);
             form.setPadding(42,24,42,0);
-            EditText host=new EditText(this), token=new EditText(this);
-            host.setHint("Mac hostname ending in .ts.net");
-            host.setSingleLine(); host.setText(prefs.getString("host",""));
-            token.setHint("Pairing token");
+            EditText token=new EditText(this);
+            token.setHint(prefs.contains("code")?"Leave blank to reconnect":"Paste private pairing code");
             token.setInputType(129);
-            form.addView(host); form.addView(token);
+            form.addView(token);
             new AlertDialog.Builder(this).setTitle("Connect to Cadence").setView(form)
                 .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,id)->{
-                    String h=host.getText().toString().trim().replaceFirst("^https://","").replaceFirst("/$","");
                     String t=token.getText().toString().trim();
-                    if(t.isEmpty() && h.equals(prefs.getString("host",""))) t=prefs.getString("token","");
-                    if(!h.matches("[a-zA-Z0-9.-]+\\.ts\\.net") || !t.matches("[a-zA-Z0-9_-]{43}")){
-                        Toast.makeText(this,"Check hostname and token",Toast.LENGTH_LONG).show(); return;
+                    if(t.isEmpty()) t=prefs.getString("code","");
+                    if(!t.matches("[a-zA-Z0-9_-]{43}")){
+                        Toast.makeText(this,"Paste the full pairing code",Toast.LENGTH_LONG).show(); return;
                     }
                     stopService(new Intent(this,Monitor.class));
-                    prefs.edit().putString("host",h).putString("token",t).putBoolean("run",true)
+                    prefs.edit().putString("code",t).putBoolean("run",true)
                         .remove("data").putString("status","Connecting…").apply();
                     start();
                 }).show();

@@ -56,15 +56,16 @@ public class Monitor extends Service {
     void poll(){
         HttpURLConnection c=null;
         try{
-            c=(HttpURLConnection)new URL("https://"+prefs.getString("host","")+"/status").openConnection();
+            String code=prefs.getString("code","");
+            c=(HttpURLConnection)new URL(Relay.URL).openConnection();
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(7000); c.setReadTimeout(7000);
-            c.setRequestProperty("Authorization","Bearer "+prefs.getString("token",""));
-            if(c.getResponseCode()==403){offline("Check pairing token");return;}
+            c.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));
+            if(c.getResponseCode()==403){offline("Check pairing code");return;}
             try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
-                update(new JSONObject(r.readLine()),new JSONObject(prefs.getString("data","{}")));
+                update(Relay.open(code,r.readLine()),new JSONObject(prefs.getString("data","{}")));
             }
-        }catch(Exception e){offline("Mac unreachable");}
+        }catch(Exception e){offline("Relay unreachable");}
         finally{if(c!=null)c.disconnect();}
     }
     void offline(String message){

@@ -1,11 +1,5 @@
-"""Read-only companion. Serve this loopback port through Tailscale Serve."""
+"""Limit the encrypted snapshot to availability, intervals and leave totals."""
 import datetime as dt
-import hmac
-import json
-import os
-import secrets
-import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[1] / 'dashboard/data/rt-data.json'
@@ -52,33 +46,3 @@ def snapshot(data, now):
             if isinstance(value, (int, float)):
                 result[key] = value
     return result
-
-
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path != '/status' or not hmac.compare_digest(
-                self.headers.get('Authorization', '').encode(), self.server.auth):
-            return self.send_error(403)
-        try:
-            body = json.dumps(snapshot(json.loads(DATA.read_text()), int(time.time()*1000))).encode()
-        except (OSError, ValueError, TypeError, AttributeError):
-            return self.send_error(503)
-        self.send_response(200)
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-
-if __name__ == '__main__':
-    key = Path.home() / 'Library/Application Support/Cadence/phone.key'
-    key.parent.mkdir(parents=True, exist_ok=True)
-    if not key.exists():
-        with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as f:
-            f.write(secrets.token_urlsafe(32))
-    token = key.read_text().strip()
-    assert len(token) >= 40
-    server = ThreadingHTTPServer(('127.0.0.1', 17833), Handler)
-    server.auth = ('Bearer ' + token).encode()
-    server.serve_forever()

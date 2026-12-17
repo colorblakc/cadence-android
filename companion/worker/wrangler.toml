@@ -1,0 +1,17 @@
+name = "cadence-companion"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = false
+routes = [{ pattern = "cadence.wisdumdum.com", custom_domain = true }]
+preview_urls = false
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "SNAPSHOT"
+class_name = "Snapshot"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Snapshot"]
