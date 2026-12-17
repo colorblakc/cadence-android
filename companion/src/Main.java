@@ -70,6 +70,8 @@ public class Main extends Activity {
             o.put("quietStart",prefs.getString("quietStart","22:00"));
             o.put("quietEnd",prefs.getString("quietEnd","07:00"));
             o.put("message",prefs.getString("message","Call finished · Idle now"));
+            o.put("startMessage",prefs.getString("startMessage","On call"));
+            o.put("heart",prefs.getBoolean("heart",true));
             return o.toString();
         }catch(Exception e){return "{}";}
     }
@@ -98,6 +100,15 @@ public class Main extends Activity {
         if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
         prefs.edit().putString("message",trimmed.isEmpty()?"Call finished · Idle now":trimmed).apply();
     }
+    @JavascriptInterface public void startMessage(String value){
+        String trimmed=value.trim();
+        if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
+        prefs.edit().putString("startMessage",trimmed.isEmpty()?"On call":trimmed).apply();
+    }
+    @JavascriptInterface public void heart(boolean enabled){
+        prefs.edit().putBoolean("heart",enabled).apply();
+        Widget.refresh(this);
+    }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String theme(){return prefs.getString("theme","spectrum");}
     @JavascriptInterface public void applyTheme(String value){
@@ -122,7 +133,7 @@ public class Main extends Activity {
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
     @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free"));}
     @JavascriptInterface public void toggle(String key,boolean value){
-        if(key.matches("free|stream|begin")) prefs.edit().putBoolean(key,value).apply();
+        if(key.matches("free|stream|begin|reminder")) prefs.edit().putBoolean(key,value).apply();
     }
     @JavascriptInterface public void stop(){
         runOnUiThread(()->{

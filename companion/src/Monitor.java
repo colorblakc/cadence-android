@@ -92,9 +92,15 @@ public class Monitor extends Service {
                 && System.currentTimeMillis()-finish<120000)
             alert("free",2,prefs.getString("message","Call finished · Idle now"),"Portal idle since "+time(finish)+" · "+detail(d));
         if(start>0 && old.optBoolean("online")){
-            if(old.optLong("start")!=start)alert("begin",3,"On call",detail(d));
+            if(old.optLong("start")!=start)alert("begin",3,prefs.getString("startMessage","On call"),detail(d));
             if(d.optBoolean("ended") && !old.optBoolean("ended"))
                 alert("stream",4,"Stream ended · Still working",detail(d));
+        }
+        long next=d.optLong("next"), remaining=next-System.currentTimeMillis();
+        if(start==0 && next>0 && remaining>0 && remaining<=5*60000L
+                && prefs.getLong("reminded",0)!=next && prefs.getBoolean("reminder",false)){
+            prefs.edit().putLong("reminded",next).apply();
+            alert("reminder",6,"A little time together", "Next call at "+time(next));
         }
         manager.notify(1,notification("live",start>0?"On call":"Idle",detail(d))
             .setWhen(start>0?start:d.optLong("idle")).setShowWhen(true).setUsesChronometer(true)
