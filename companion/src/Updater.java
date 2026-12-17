@@ -5,7 +5,12 @@ import android.content.*;
 import android.content.pm.*;
 import android.net.Uri;
 import android.provider.Settings;
-import android.widget.Toast;
+import android.widget.*;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.Window;
 import java.io.*;
 import java.net.*;
 import java.util.Arrays;
@@ -38,30 +43,73 @@ final class Updater {
         }finally{c.disconnect();}
     }
 
+    private static int latestCode() throws Exception {
+        ByteArrayOutputStream json=new ByteArrayOutputStream();
+        fetch("https://api.github.com/repos/"+REPO+"/releases/latest",json,1024*1024);
+        String tag=new JSONObject(json.toString("UTF-8")).getString("tag_name");
+        if(!tag.matches("android-v[1-9][0-9]{0,8}"))throw new IOException();
+        return Integer.parseInt(tag.substring(9));
+    }
+    private static int installed(Context c)throws Exception{
+        return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionCode;
+    }
     static void check(Activity a,boolean manual){
         worker.execute(()->{
             try{
-                ByteArrayOutputStream json=new ByteArrayOutputStream();
-                fetch("https://api.github.com/repos/"+REPO+"/releases/latest",json,1024*1024);
-                JSONObject release=new JSONObject(json.toString("UTF-8"));
-                String tag=release.getString("tag_name");
-                if(!tag.matches("android-v[1-9][0-9]{0,8}"))throw new IOException();
-                int code=Integer.parseInt(tag.substring(9));
-                if(code<=a.getPackageManager().getPackageInfo(a.getPackageName(),0).versionCode){
+                int code=latestCode();
+                if(code<=installed(a)){
                     if(manual)message(a,"Cadence is up to date");
                     return;
                 }
-                a.runOnUiThread(()->{
-                    if(a.isFinishing()||a.isDestroyed())return;
-                    new AlertDialog.Builder(a).setTitle("Cadence update available")
-                        .setMessage("Download and install build "+code+" from GitHub?")
-                        .setNegativeButton("Later",null)
-                        .setPositiveButton("Update",(dialog,id)->download(a,tag,code)).show();
-                });
-            }catch(Exception e){
-                if(manual)message(a,"Could not find a Cadence release on GitHub");
-            }
+                a.runOnUiThread(()->{if(!a.isFinishing()&&!a.isDestroyed())showDialog(a,code);});
+            }catch(Exception e){if(manual)message(a,"Could not check for updates right now");}
         });
+    }
+    static void checkInBackground(Context c){
+        Context app=c.getApplicationContext();
+        worker.execute(()->{
+            SharedPreferences p=app.getSharedPreferences("live",0);
+            long now=System.currentTimeMillis();
+            if(now-p.getLong("updateChecked",0)<6*60*60*1000L)return;
+            try{
+                int code=latestCode();
+                p.edit().putLong("updateChecked",now).apply();
+                if(code<=installed(app) || p.getInt("updateNotified",0)>=code)return;
+                NotificationManager nm=app.getSystemService(NotificationManager.class);
+                nm.createNotificationChannel(new NotificationChannel("updates","App updates",NotificationManager.IMPORTANCE_DEFAULT));
+                if(!nm.areNotificationsEnabled() || nm.getNotificationChannel("updates").getImportance()==NotificationManager.IMPORTANCE_NONE)return;
+                Intent intent=new Intent(app,Main.class).putExtra("update",true).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                PendingIntent open=PendingIntent.getActivity(app,21,intent,PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                nm.notify(21,new Notification.Builder(app,"updates").setSmallIcon(R.drawable.mark)
+                    .setContentTitle("A Cadence update is ready").setContentText("Tap to see what’s new and update.")
+                    .setContentIntent(open).setAutoCancel(true).build());
+                p.edit().putInt("updateNotified",code).apply();
+            }catch(Exception ignored){}
+        });
+    }
+    private static int dp(Activity a,int n){return (int)(n*a.getResources().getDisplayMetrics().density+.5f);}
+    private static GradientDrawable shape(int color,int radius){
+        GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(radius);return d;
+    }
+    private static TextView text(Activity a,String value,int size,int color){
+        TextView t=new TextView(a);t.setText(value);t.setTextSize(size);t.setTextColor(color);return t;
+    }
+    private static void showDialog(Activity a,int code){
+        AlertDialog dialog=new AlertDialog.Builder(a).create();
+        LinearLayout box=new LinearLayout(a);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(a,24),dp(a,24),dp(a,24),dp(a,18));
+        box.setBackground(shape(Color.rgb(22,25,32),dp(a,26)));
+        TextView eyebrow=text(a,"CADENCE  ·  UPDATE",12,0xff9bbdff);eyebrow.setLetterSpacing(.12f);box.addView(eyebrow);
+        TextView title=text(a,"A little something new",25,0xfff1f3f7);title.setTypeface(null,Typeface.BOLD);
+        LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams(-1,-2);titleParams.topMargin=dp(a,14);box.addView(title,titleParams);
+        TextView description=text(a,"A new Cadence update is ready. Download it now and Android will guide you through installation.",15,0xffbbc3cf);
+        description.setLineSpacing(dp(a,3),1f);LinearLayout.LayoutParams desc=new LinearLayout.LayoutParams(-1,-2);desc.topMargin=dp(a,10);box.addView(description,desc);
+        TextView update=text(a,"Update Cadence",16,0xff071229);update.setTypeface(null,Typeface.BOLD);update.setGravity(Gravity.CENTER);
+        update.setBackground(shape(0xffa9c9ff,dp(a,15)));LinearLayout.LayoutParams action=new LinearLayout.LayoutParams(-1,dp(a,50));action.topMargin=dp(a,24);box.addView(update,action);
+        TextView later=text(a,"Maybe later",15,0xffc0c8d5);later.setGravity(Gravity.CENTER);box.addView(later,new LinearLayout.LayoutParams(-1,dp(a,48)));
+        update.setOnClickListener(v->{dialog.dismiss();download(a,"android-v"+code,code);});later.setOnClickListener(v->dialog.dismiss());
+        dialog.setView(box);dialog.setOnShowListener(v->{Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawableResource(android.R.color.transparent);w.setLayout(Math.min(dp(a,400),a.getResources().getDisplayMetrics().widthPixels-dp(a,36)),-2);}});
+        dialog.show();
     }
 
     private static void download(Activity a,String tag,int code){

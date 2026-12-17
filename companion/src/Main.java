@@ -52,6 +52,11 @@ public class Main extends Activity {
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
     }
+    protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if(intent.getBooleanExtra("update",false))Updater.check(this,true);
+    }
     @JavascriptInterface public String checks(){
         try {
             NotificationManager n=getSystemService(NotificationManager.class);

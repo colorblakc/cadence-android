@@ -31,6 +31,7 @@ public class Monitor extends Service {
         Sounds.channel(this);
         startForeground(1,notification("live","Cadence","Connecting…").setOngoing(true).build());
         worker.scheduleWithFixedDelay(this::poll,0,5,TimeUnit.SECONDS);
+        worker.scheduleWithFixedDelay(()->Updater.checkInBackground(this),10,15*60,TimeUnit.SECONDS);
     }
     public int onStartCommand(Intent i,int flags,int id){return START_STICKY;}
     public void onDestroy(){worker.shutdownNow();super.onDestroy();}
