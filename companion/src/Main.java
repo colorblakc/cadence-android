@@ -65,9 +65,9 @@ public class Main extends Activity {
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
         Updater.cleanupInstalled(this);
-        UpdateJob.schedule(this);
+        try{UpdateJob.schedule(this);}catch(RuntimeException ignored){}
         Updater.check(this,false);
-        if(prefs.getBoolean("run",false)) start();
+        if(prefs.getBoolean("run",false))try{start();}catch(RuntimeException e){prefs.edit().putString("status","Monitoring paused · open settings to reconnect").apply();}
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
     }

@@ -38,6 +38,7 @@ function reconcile(node,fresh){
   for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !protectedAttr(name))node.removeAttribute(name);
   for(const {name,value} of fresh.attributes)if(!protectedAttr(name)&&node.getAttribute(name)!==value)node.setAttribute(name,value);
   if(node.tagName==='INPUT')node.checked=fresh.checked;
+  if(node.tagName==='TEXTAREA' && node===document.activeElement)return;
   const children=[...fresh.childNodes];
   children.forEach((child,i)=>{
     const old=node.childNodes[i];
@@ -97,7 +98,7 @@ function draw(){
       const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
       html+='<section class="avatar-message"><img src="avatars/vadu_booth_'+(['<1 hour','1–2 hours'].includes(d.eta.label)?'heart':'worried')+'.png" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
     }
-    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><h2>Send Vadu a little note 💌</h2><small>Pick a message or write your own.</small><button class="btn" onclick="replyOpen=!replyOpen;draw()">${replyOpen?'Close':'Reply to Vadu'}</button>${replyOpen?`<div class="reply-presets">${replyPresets.map((v,i)=>`<button type="button" onclick="pickReply(${i})">${safe(v)}</button>`).join('')}</div><label for="reply-text">Your message</label><textarea id="reply-text" maxlength="320" placeholder="Write something…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'"></textarea><small id="reply-count">${Array.from(replyText).length}/160</small><button class="btn steel" onclick="sendReply()">Send to Vadu</button><small>${safe(Phone.replyStatus())}</small>`:''}</section>`;
+    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><h2>Send Vadu a little note 💌</h2><small>Pick a message or write your own.</small><button class="btn" onclick="replyOpen=!replyOpen;draw()">${replyOpen?'Close':'Reply to Vadu'}</button>${replyOpen?`<div class="reply-presets">${replyPresets.map((v,i)=>`<button type="button" onclick="pickReply(${i})">${safe(v)}</button>`).join('')}</div><label for="reply-text">Your message</label><textarea id="reply-text" maxlength="320" placeholder="Write something…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'">${safe(replyText)}</textarea><small id="reply-count">${Array.from(replyText).length}/160</small><button class="btn steel" onclick="sendReply()">Send to Vadu</button><small>${safe(Phone.replyStatus())}</small>`:''}</section>`;
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
     html=heading('History','Calls by shift · All times IST');
