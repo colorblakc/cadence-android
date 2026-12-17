@@ -3,6 +3,7 @@ package app.cadence.partner;
 import android.app.*;
 import android.content.*;
 import android.os.*;
+import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.*;
 
@@ -16,18 +17,31 @@ public class Main extends Activity {
         page.setVerticalScrollBarEnabled(false);
         page.setHorizontalScrollBarEnabled(false);
         page.setBackgroundColor(0xff060607);
-        page.setOnApplyWindowInsetsListener((v,i)->{
-            v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),
-                i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
-            return i.consumeSystemWindowInsets();
-        });
+        // Inset the native viewport. WebView padding cannot keep fixed HTML
+        // headers clear of Android's edge-to-edge status bar and cutout.
+        FrameLayout viewport=new FrameLayout(this);
+        viewport.setBackgroundColor(0xff090a0e);
+        viewport.addView(page,new FrameLayout.LayoutParams(-1,-1));
+        if(Build.VERSION.SDK_INT>=30){
+            getWindow().setDecorFitsSystemWindows(false);
+            viewport.setOnApplyWindowInsetsListener((v,insets)->{
+                int bars=WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+                android.graphics.Insets safe=insets.getInsetsIgnoringVisibility(bars);
+                int bottom=Math.max(safe.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);
+                v.setPadding(safe.left,safe.top,safe.right,bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }else{
+            viewport.setFitsSystemWindows(true);
+        }
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setBlockNetworkLoads(true);
         page.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
         });
         page.addJavascriptInterface(this,"Phone");
-        setContentView(page);
+        setContentView(viewport);
+        viewport.requestApplyInsets();
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
         Updater.check(this,false);
