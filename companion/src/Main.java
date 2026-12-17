@@ -65,6 +65,7 @@ public class Main extends Activity {
         viewport.requestApplyInsets();
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
+        PushService.register(this);
         Updater.cleanupInstalled(this);
         try{UpdateJob.schedule(this);}catch(RuntimeException ignored){}
         Updater.check(this,false);
@@ -103,6 +104,9 @@ public class Main extends Activity {
             o.put("message",prefs.getString("message","Vadu is free now"));
             o.put("startMessage",prefs.getString("startMessage","Vadu is on a call"));
             o.put("rotationMessages",prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
+            o.put("lastFreeTitle",prefs.getString("lastFreeTitle",""));
+            o.put("lastFreeAvatar",prefs.getString("lastFreeAvatar","booth_heart"));
+            o.put("lastFreeAt",prefs.getLong("lastFreeAt",0));
             o.put("heart",prefs.getBoolean("heart",true));
             o.put("mode",prefs.getString("mode","jaanu"));
             o.put("hideChecklistReminder",prefs.getBoolean("hideChecklistReminder",false));
@@ -159,6 +163,7 @@ public class Main extends Activity {
         if(mode.equals("vadu") || mode.equals("jaanu")){
             prefs.edit().putString("mode",mode).apply();
             Widget.refresh(this);
+            PushService.register(this);
         }
     }
     @JavascriptInterface public void dismissChecklist(){prefs.edit().putBoolean("hideChecklistReminder",true).apply();}
@@ -211,9 +216,12 @@ public class Main extends Activity {
         });
     }
     @JavascriptInterface public String replyStatus(){return prefs.getString("replyStatus","");}
-    @JavascriptInterface public void sendReply(String text){
+    @JavascriptInterface public String replyLastId(){return prefs.getString("replyLastId","");}
+    @JavascriptInterface public void sendReply(String text,String avatar){
         if(!"jaanu".equals(mode()))return;
         String value=text.trim(), code=prefs.getString("code","");
+        if(avatar==null || !avatar.matches("corner|side|bottom|top|tilt|closeup|half|booth_heart|booth_surprised|booth_worried|booth_question|booth_thought|booth_soft"))avatar="booth_heart";
+        final String chosenAvatar=avatar;
         if(value.isEmpty() || value.codePointCount(0,value.length())>160 || code.isEmpty()){
             prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();return;
         }
@@ -221,7 +229,7 @@ public class Main extends Activity {
         leaveWorker.execute(()->{
             HttpURLConnection conn=null;
             try{
-                JSONObject payload=new JSONObject().put("id",UUID.randomUUID().toString()).put("text",value).put("at",System.currentTimeMillis());
+                JSONObject payload=new JSONObject().put("id",UUID.randomUUID().toString()).put("text",value).put("avatar",chosenAvatar).put("at",System.currentTimeMillis());
                 byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
                 Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
                 aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
@@ -231,7 +239,7 @@ public class Main extends Activity {
                 conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
                 try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
                 if(conn.getResponseCode()!=201)throw new java.io.IOException();
-                prefs.edit().putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
+                prefs.edit().putString("replyLastId",payload.getString("id")).putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
             }catch(Exception e){prefs.edit().putString("replyStatus","Could not send. Please try again.").apply();}
             finally{if(conn!=null)conn.disconnect();}
         });
@@ -272,7 +280,15 @@ public class Main extends Activity {
             Sounds.select(this,data.getData());
     }
     void start(){ startForegroundService(new Intent(this,Monitor.class)); }
-    @JavascriptInterface public String data(){return prefs.getString("data","{}");}
+    @JavascriptInterface public String data(){
+        try {
+            JSONObject o=new JSONObject(prefs.getString("data","{}"));
+            o.put("lastFreeTitle",prefs.getString("lastFreeTitle",""));
+            o.put("lastFreeAvatar",prefs.getString("lastFreeAvatar","booth_heart"));
+            o.put("lastFreeAt",prefs.getLong("lastFreeAt",0));
+            return o.toString();
+        }catch(Exception e){return "{}";}
+    }
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
     @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages"));}
     @JavascriptInterface public void toggle(String key,boolean value){
@@ -295,6 +311,7 @@ public class Main extends Activity {
             prefs.edit().putString("code",t).putBoolean("run",true)
                 .remove("data").putString("status","Connecting…").apply();
             start();
+            PushService.register(this);
         });
     }
     public void onDestroy(){page.destroy(); super.onDestroy();}

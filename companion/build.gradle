@@ -1,0 +1,16 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'app.cadence.partner'
+ compileSdk 35
+ buildToolsVersion '35.0.0'
+ defaultConfig { applicationId 'app.cadence.partner'; minSdk 26; targetSdk 35 }
+ sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res','fcm/res']; assets.srcDirs = [layout.buildDirectory.dir('cadenceAssets')] } }
+}
+tasks.register('prepareCadenceAssets', Sync) {
+ from 'assets'
+ from '../dashboard/styles.css'
+ from('../dashboard/fonts') { into 'fonts' }
+ into layout.buildDirectory.dir('cadenceAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'prepareCadenceAssets' }
+dependencies { implementation 'com.google.firebase:firebase-messaging:24.1.2' }

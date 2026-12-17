@@ -1,0 +1,1 @@
+package app.cadence.partner; final class PushConfig { static final String APP_ID="1:855917830834:android:95ce082c522299b38d9fab", API_KEY="AIzaSyCBkob3cYQCNxk5w6Lds_PBVPmT2WJ3WZ0", PROJECT_ID="cadence-partner-f1828", SENDER_ID="855917830834"; }

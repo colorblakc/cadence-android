@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from bridge import DATA, snapshot
 
 CONFIG = Path.home() / "Library/Application Support/Cadence/relay.json"
+PUSH_STATE = CONFIG.with_name("push-last-reply")
 
 
 def config():
@@ -109,11 +110,15 @@ def apply_leave(command):
             raise ValueError("Unrecognized command result")
         return result
 
+REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
+
 def apply_reply(reply):
     if not isinstance(reply, dict) or not isinstance(reply.get("text"), str) or not 1 <= len(reply["text"]) <= 160:
         raise ValueError("Invalid reply")
     if any(ord(c) < 32 for c in reply["text"]) or not isinstance(reply.get("at"), int):
         raise ValueError("Invalid reply")
+    if not isinstance(reply.get("avatar", "booth_heart"), str) or reply.get("avatar", "booth_heart") not in REPLY_AVATARS:
+        raise ValueError("Invalid reply avatar")
     if reply["at"] <= 0 or uuid.UUID(reply.get("id", "")).version != 4:
         raise ValueError("Invalid reply identifier")
     req = urllib.request.Request("http://127.0.0.1:17832/api/reply", data=json.dumps(reply, ensure_ascii=False).encode("utf-8"), method="POST", headers={"Content-Type":"application/json", "X-RT":"1"})
@@ -125,6 +130,10 @@ def main():
     settings = config()
     previous = None
     previous_backup = None
+    try:
+        last_pushed_reply = PUSH_STATE.read_text().strip()
+    except FileNotFoundError:
+        last_pushed_reply = ""
     error = None
     while True:
         started = time.monotonic()
@@ -137,6 +146,17 @@ def main():
             if state != previous:
                 publish(settings, seal(state, settings["code"], now))
                 previous = state
+            replies = state.get("macReplies", [])
+            latest_reply = replies[-1].get("id") if replies else ""
+            if latest_reply and latest_reply != last_pushed_reply and settings.get("pushToken"):
+                latest_at = replies[-1].get("at", 0)
+                if isinstance(latest_at, int) and 0 <= now - latest_at < 86400000:
+                    request(settings, "PUT", "/push/send", b'{"type":"message"}', {"Authorization":"Bearer "+settings["pushToken"]})
+                tmp = PUSH_STATE.with_suffix(".tmp")
+                tmp.write_text(latest_reply)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, PUSH_STATE)
+                last_pushed_reply = latest_reply
             if settings.get("backupKey"):
                 key = settings["backupKey"]
                 if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or key == settings["code"]:

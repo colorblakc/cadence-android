@@ -87,15 +87,33 @@ class CompanionTests(unittest.TestCase):
 
     def test_mac_reply_roundtrip_and_limit(self):
         request = Mock(path='/api/mac-reply')
-        request.read_body.return_value = {'text': 'Miss you 🫶'}
+        request.read_body.return_value = {'text': 'Miss you 🫶', 'avatar': 'booth_worried'}
         with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data') as save:
             server.Handler.do_POST(request)
             save.assert_called_once()
         self.assertEqual(bridge.snapshot(self.data, self.now)['macReplies'][0]['text'], 'Miss you 🫶')
+        self.assertEqual(bridge.snapshot(self.data, self.now)['macReplies'][0]['avatar'], 'booth_worried')
+        request.read_body.return_value = {'text':'Hi', 'avatar':'../bad'}
+        with patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            save.assert_not_called()
         request.read_body.return_value = {'text': 'x' * 161}
         with patch.object(server, 'write_data') as save:
             server.Handler.do_POST(request)
             save.assert_not_called()
+
+    def test_receipt_is_monotonic_and_typing_expires(self):
+        cid = '47d20df5-11b2-4e76-9440-445c3cb28811'
+        self.data['replyIds'] = [cid]
+        request = Mock(path='/api/reply-receipt')
+        with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data'), patch.object(server.time, 'time', return_value=self.now/1000):
+            for state in ('delivered', 'seen', 'delivered', 'typing'):
+                request.read_body.return_value = {'id': cid, 'state': state}
+                server.Handler.do_POST(request)
+        snapshot = bridge.snapshot(self.data, self.now)
+        self.assertEqual(snapshot['replyReceipts'][0]['status'], 'seen')
+        self.assertGreater(snapshot['vaduTypingUntil'], self.now)
+        self.assertNotIn('vaduTypingUntil', bridge.snapshot(self.data, self.now+9000))
 
     def test_call_information_only_on_fresh_heartbeat(self):
         state = self.heartbeat(callName='Example call', longEvent=True)

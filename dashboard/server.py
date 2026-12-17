@@ -13,6 +13,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -24,6 +25,7 @@ SCRIPTS = ("cadence-hud.user.js", "tempo.user.js")
 ELITE_URL = "http://127.0.0.1:17831/data"
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 LOCK = threading.Lock()
+REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
 
 
 def empty():
@@ -115,6 +117,10 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if not self.host_ok():
             return self.send_json({"error": "bad host"}, 403)
+        if self.path == "/api/reply":
+            with LOCK:
+                data = read_data()
+                return self.send_json({"replies": data.get("replies", [data["reply"]] if data.get("reply") else [])})
         if self.path.startswith("/api/data"):
             with LOCK:
                 return self.send_json(read_data())
@@ -148,6 +154,48 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             return self.send_json({"error": "bad json"}, 400)
+        if self.path == "/api/reply":
+            avatar = body.get("avatar", "booth_heart") if isinstance(body, dict) else None
+            cid, text, at = (body.get(k) for k in ("id", "text", "at")) if isinstance(body, dict) else (None, None, None)
+            if (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)
+                    or not isinstance(avatar, str) or avatar not in REPLY_AVATARS
+                    or not isinstance(text, str) or not text.strip() or len(text) > 160
+                    or any(ord(c) < 32 and c not in "\n\t" for c in text)
+                    or not isinstance(at, int) or isinstance(at, bool) or at <= 0):
+                return self.send_json({"error": "invalid reply"}, 400)
+            with LOCK:
+                data = read_data()
+                ids = data.setdefault("replyIds", [])
+                if cid not in ids:
+                    data["reply"] = {"id": cid, "text": text.strip(), "at": at, "avatar": avatar}
+                    data["replies"] = (data.get("replies", []) + [data["reply"]])[-200:]
+                    data["replyIds"] = (ids + [cid])[-200:]
+                    write_data(data)
+            return self.send_json({"ok": True})
+        if self.path == "/api/reply-receipt":
+            cid = body.get("id") if isinstance(body, dict) else None
+            state = body.get("state") if isinstance(body, dict) else None
+            if not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f-]{36}", cid) or state not in ("delivered", "seen", "typing", "stopped"):
+                return self.send_json({"error": "invalid receipt"}, 400)
+            with LOCK:
+                data = read_data()
+                if cid not in data.get("replyIds", []):
+                    return self.send_json({"error": "unknown reply"}, 404)
+                now = int(time.time()*1000)
+                receipts = data.setdefault("replyReceipts", [])
+                existing = next((x for x in receipts if x.get("id") == cid), None)
+                if state in ("delivered", "seen"):
+                    if existing is None:
+                        receipts.append({"id": cid, "status": state, "at": now})
+                    elif state == "seen" and existing.get("status") != "seen":
+                        existing.update(status="seen", at=now)
+                    data["replyReceipts"] = receipts[-200:]
+                elif state == "typing":
+                    data["vaduTypingUntil"] = now + 8000
+                else:
+                    data["vaduTypingUntil"] = 0
+                write_data(data)
+            return self.send_json({"ok": True})
         if self.path == "/api/leave-command":
             command = body if isinstance(body, dict) else {}
             cid, day, kind, note = (command.get(k) for k in ("id", "day", "type", "note"))
@@ -175,6 +223,17 @@ class Handler(SimpleHTTPRequestHandler):
                     data["commandResults"] = results[-200:]
                     write_data(data)
             return self.send_json({"ok": True, "status": existing["status"]})
+        if self.path == "/api/mac-reply":
+            text = body.get("text") if isinstance(body, dict) else None
+            avatar = body.get("avatar", "booth_heart") if isinstance(body, dict) else None
+            if not isinstance(avatar, str) or avatar not in REPLY_AVATARS or not isinstance(text, str) or not text.strip() or len(text) > 160 or any(ord(c) < 32 and c not in "\n\t" for c in text):
+                return self.send_json({"error": "invalid message"}, 400)
+            with LOCK:
+                data = read_data()
+                message = {"id": str(uuid.uuid4()), "text": text.strip(), "at": int(time.time() * 1000), "avatar": avatar}
+                data["macReplies"] = (data.get("macReplies", []) + [message])[-50:]
+                write_data(data)
+            return self.send_json({"ok": True})
         if self.path == "/api/eta":
             duration = body.get("duration") if isinstance(body, dict) else None
             if duration not in ("<1 hour", "1–2 hours", "2–3 hours", "3–4 hours", "4+ hours"):

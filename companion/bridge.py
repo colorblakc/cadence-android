@@ -53,9 +53,13 @@ def snapshot(data, now):
                   shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
     result['commandResults'] = [dict(id=x.get('id'), status=x.get('status')) for x in data.get('commandResults', [])[-50:]
                                 if isinstance(x, dict) and x.get('status') in ('added', 'exists')]
-    result['macReplies'] = [dict(id=x['id'], text=x['text'], at=x['at']) for x in data.get('macReplies', [])[-50:]
+    result['macReplies'] = [dict(id=x['id'], text=x['text'], at=x['at'], avatar=x.get('avatar', 'booth_heart') if x.get('avatar', 'booth_heart') in {'corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'} else 'booth_heart') for x in data.get('macReplies', [])[-50:]
                             if isinstance(x, dict) and isinstance(x.get('id'), str) and isinstance(x.get('text'), str)
                             and isinstance(x.get('at'), int) and not isinstance(x.get('at'), bool) and 0 < len(x['text']) <= 160]
+    result['replyReceipts'] = [dict(id=x['id'], status=x['status'], at=x['at']) for x in data.get('replyReceipts', [])[-200:]
+                               if isinstance(x, dict) and isinstance(x.get('id'), str) and x.get('status') in ('delivered', 'seen') and isinstance(x.get('at'), int)]
+    typing = data.get('vaduTypingUntil', 0)
+    if isinstance(typing, int) and now < typing <= now + 10000: result['vaduTypingUntil'] = typing
     eta = data.get('eta')
     if isinstance(eta, dict) and isinstance(eta.get('at'), (int, float)) and isinstance(eta.get('label'), str):
         result['eta'] = {'at': eta['at'], 'label': eta['label'][:50], 'name': str(eta.get('name', 'baby mashooka'))[:60], 'message': str(eta.get('message', ''))[:160]}

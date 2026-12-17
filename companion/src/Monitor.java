@@ -67,6 +67,7 @@ public class Monitor extends Service {
         startForeground(1,notification("live","Cadence","Connecting…").setOngoing(true).build());
         worker.scheduleWithFixedDelay(this::poll,0,5,TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(()->Updater.checkInBackground(this),10,15*60,TimeUnit.SECONDS);
+        worker.scheduleWithFixedDelay(()->PushService.register(this),30,60*60,TimeUnit.SECONDS);
     }
     String channelFor(String key){
         switch(key){
@@ -79,7 +80,7 @@ public class Monitor extends Service {
             default: return "events";
         }
     }
-    public int onStartCommand(Intent i,int flags,int id){return START_STICKY;}
+    public int onStartCommand(Intent i,int flags,int id){if(i!=null && "app.cadence.partner.PUSH_REFRESH".equals(i.getAction()) && !worker.isShutdown())worker.execute(this::poll);return START_STICKY;}
     public void onDestroy(){worker.shutdownNow();super.onDestroy();}
     static String time(long ms){
         SimpleDateFormat f=new SimpleDateFormat("h:mm a",Locale.US);
@@ -110,10 +111,14 @@ public class Monitor extends Service {
             .setAutoCancel(true).build());
     }
     String finishedTitle(){
-        if(!prefs.getBoolean("rotation",false))return prefs.getString("message","Vadu is free now");
+        if(!prefs.getBoolean("rotation",false)){
+            prefs.edit().putString("lastFreeAvatar","booth_heart").apply();
+            return prefs.getString("message","Vadu is free now");
+        }
         String[] messages=prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️").split("\\n");
         int index=Math.floorMod(prefs.getInt("rotationIndex",0),messages.length);
-        prefs.edit().putInt("rotationIndex",index+1).apply();
+        String[] poses={"booth_heart","booth_soft","booth_surprised","booth_thought","booth_worried","booth_question"};
+        prefs.edit().putInt("rotationIndex",index+1).putString("lastFreeAvatar",poses[index%poses.length]).apply();
         return messages[index];
     }
     static String etaGreeting(String name){
@@ -184,7 +189,7 @@ public class Monitor extends Service {
             boolean recent=at>0 && at<=now+300000 && now-at<24*60*60*1000L;
             if(enabled && recent && !canNotify)continue;
             if(enabled && recent){
-                try{manager.notify(10000+(id.hashCode() & 0x3fffffff),notification(messageChannel,"Vadu 💌",text).setAutoCancel(true).build());}
+                try{manager.cancel(89);manager.notify(10000+(id.hashCode() & 0x3fffffff),notification(messageChannel,"Vadu 💌",text).setAutoCancel(true).build());}
                 catch(RuntimeException e){android.util.Log.e("Cadence","Unable to show partner message",e);continue;}
             }
             seen.add(id);while(seen.size()>200)seen.remove(seen.iterator().next());
@@ -211,8 +216,11 @@ public class Monitor extends Service {
                     .setAutoCancel(true).build());
         } else if(!prefs.getBoolean("etaBaseline",false))prefs.edit().putBoolean("etaBaseline",true).apply();
         if(old.has("finished") && finish>old.optLong("finished") && start==0
-                && System.currentTimeMillis()-finish<120000)
-            alert("free",2,finishedTitle(),"Portal idle since "+time(finish)+" · "+detail(d));
+                && System.currentTimeMillis()-finish<120000){
+            String freeMessage=finishedTitle();
+            prefs.edit().putString("lastFreeTitle",freeMessage).putLong("lastFreeAt",finish).apply();
+            alert("free",2,freeMessage,"Portal idle since "+time(finish)+" · "+detail(d));
+        }
         if(start>0 && old.optBoolean("online")){
             if(old.optLong("start")!=start)alert("begin",3,prefs.getString("startMessage","Vadu is on a call"),detail(d));
             if(d.optBoolean("ended") && !old.optBoolean("ended"))

@@ -40,6 +40,7 @@ jobs:
           [[ "$code" =~ ^[1-9][0-9]{0,8}$ ]]
           echo "code=$code" >> "$GITHUB_OUTPUT"
       - name: Publish only a newer build
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           CODE: ${{ steps.verify.outputs.code }}
@@ -55,3 +56,15 @@ jobs:
           fi
           gh release create "android-v$CODE" companion/Cadence.apk --target "$GITHUB_SHA" \
             --title "Cadence Android build $CODE" --notes "Signed Android update for Cadence." --latest
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      - name: Notify paired devices of the update
+        if: steps.publish.outputs.published == 'true'
+        env:
+          CADENCE_PUSH_TOKEN: ${{ secrets.CADENCE_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CADENCE_PUSH_TOKEN" ]]; then echo "Push token not configured"; exit 1; fi
+          curl --fail --retry 3 --retry-all-errors --silent --show-error --request PUT \
+            --header "Authorization: Bearer $CADENCE_PUSH_TOKEN" --header 'Content-Type: application/json' \
+            --data '{"type":"update"}' https://cadence.wisdumdum.com/push/send

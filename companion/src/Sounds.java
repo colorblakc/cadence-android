@@ -98,16 +98,17 @@ final class Sounds {
             resolver.releasePersistableUriPermission(Uri.parse(prior),Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }catch(SecurityException ignored){}
     }
-    static void preview(Activity a){
-        NotificationManager manager=a.getSystemService(NotificationManager.class);
-        if(!manager.areNotificationsEnabled()){
-            a.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,a.getPackageName()));
-            return;
-        }
-        manager.cancel(5);
-        manager.notify(5,new Notification.Builder(a,channel(a)).setSmallIcon(R.drawable.mark)
-            .setContentTitle("Cadence · Sound preview").setContentText("Call finished · Portal idle")
-            .setTimeoutAfter(20000).setAutoCancel(true).build());
+    private static MediaPlayer previewPlayer;
+    static synchronized void preview(Activity a){
+        try{
+            if(previewPlayer!=null){previewPlayer.release();previewPlayer=null;}
+            Uri uri=Uri.parse(a.getSharedPreferences("live",0).getString("sound",DEFAULT));
+            MediaPlayer player=new MediaPlayer();previewPlayer=player;
+            player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
+            player.setDataSource(a,uri);
+            player.setOnCompletionListener(mp->{synchronized(Sounds.class){if(previewPlayer==mp)previewPlayer=null;}mp.release();});
+            player.setOnErrorListener((mp,what,extra)->{synchronized(Sounds.class){if(previewPlayer==mp)previewPlayer=null;}mp.release();return true;});
+            player.prepareAsync();player.setOnPreparedListener(MediaPlayer::start);
+        }catch(Exception e){if(previewPlayer!=null){previewPlayer.release();previewPlayer=null;}Toast.makeText(a,"Could not play this sound",Toast.LENGTH_SHORT).show();}
     }
 }

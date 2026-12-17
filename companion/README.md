@@ -43,3 +43,7 @@ The Mac uploads an encrypted copy of dashboard history and the complete ledger t
 To retrieve a backup without changing live data, run the Cadence Python environment with `companion/restore_backup.py`. It creates a separate recovered JSON file in the Cadence support directory. Inspect it before importing or replacing anything. Cloud backup requires the Mac and publisher to be running.
 
 Vadu can add a paid or unpaid leave entry from his phone after entering the separate editing code stored in `relay.json` as `command`. The Mac applies the queued entry when online. Existing dates are preserved and reported as conflicts. Jaanu can read leave entries and notes using the normal pairing code. Keep the editing code private.
+
+### Firebase-enabled Android build
+
+Use JDK 17, Android SDK platform 35 and build-tools 35.0.0. Set `JAVA_HOME` and `ANDROID_HOME`, retain the existing `signing/key.p12` and `signing/pass` outside version control, then run `./build.sh`. The Gradle wrapper downloads Gradle 8.10.2 and Firebase dependencies from Google Maven. `Cadence.apk` is signed with the existing release key. The APK includes Firebase client configuration; server credentials must never be included in the repository or APK.
