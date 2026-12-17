@@ -166,11 +166,37 @@ public class Monitor extends Service {
         manager.notify(1,notification("live","Cadence",message).setOngoing(true).build());
         Widget.refresh(this);
     }
+    void receiveMacReplies(JSONObject d){
+        if(!"jaanu".equals(prefs.getString("mode","jaanu")))return;
+        org.json.JSONArray messages=d.optJSONArray("macReplies");
+        if(messages==null)return;
+        java.util.LinkedHashSet<String> seen=new java.util.LinkedHashSet<>();
+        try{org.json.JSONArray saved=new org.json.JSONArray(prefs.getString("seenMacReplies","[]"));for(int i=0;i<saved.length();i++)seen.add(saved.optString(i));}catch(Exception ignored){}
+        boolean enabled=prefs.getBoolean("partnerMessages",true);
+        String messageChannel=Sounds.etaChannel(this);
+        android.app.NotificationChannel channel=manager.getNotificationChannel(messageChannel);
+        boolean canNotify=manager.areNotificationsEnabled() && channel!=null && channel.getImportance()!=android.app.NotificationManager.IMPORTANCE_NONE && (android.os.Build.VERSION.SDK_INT<33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS")==android.content.pm.PackageManager.PERMISSION_GRANTED);
+        long now=System.currentTimeMillis();
+        for(int i=0;i<messages.length();i++){
+            JSONObject item=messages.optJSONObject(i);if(item==null)continue;
+            String id=item.optString("id",""), text=item.optString("text","").trim();long at=item.optLong("at");
+            if(id.isEmpty() || text.isEmpty() || seen.contains(id))continue;
+            boolean recent=at>0 && at<=now+300000 && now-at<24*60*60*1000L;
+            if(enabled && recent && !canNotify)continue;
+            if(enabled && recent){
+                try{manager.notify(10000+(id.hashCode() & 0x3fffffff),notification(messageChannel,"Vadu 💌",text).setAutoCancel(true).build());}
+                catch(RuntimeException e){android.util.Log.e("Cadence","Unable to show partner message",e);continue;}
+            }
+            seen.add(id);while(seen.size()>200)seen.remove(seen.iterator().next());
+        }
+        prefs.edit().putString("seenMacReplies",new org.json.JSONArray(seen).toString()).apply();
+    }
     void update(JSONObject d,JSONObject old){
         if(worker.isShutdown())return;
         boolean online=d.optBoolean("online");
         long start=d.optLong("start"), finish=d.optLong("finished");
         prefs.edit().putString("data",d.toString()).putString("status",online?"Live":"HUD offline").apply();
+        receiveMacReplies(d);
         if(!online){offline("HUD offline");return;}
         JSONObject eta=d.optJSONObject("eta"), prior=old.optJSONObject("eta");
         long etaAt=eta==null?0:eta.optLong("at"), lastEta=prefs.getLong("lastManualEta",0);

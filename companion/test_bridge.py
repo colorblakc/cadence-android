@@ -77,6 +77,26 @@ class CompanionTests(unittest.TestCase):
             server.Handler.do_POST(request)
             save.assert_not_called()
 
+    def test_partner_replies_survive_offline_and_are_bounded(self):
+        self.data['macReplies'] = [{'id': str(i), 'text': 'Miss you 🫶', 'at': self.now+i} for i in range(60)]
+        state = bridge.snapshot(self.data, self.now)
+        self.assertFalse(state['online'])
+        self.assertEqual(len(state['macReplies']), 50)
+        self.assertEqual(state['macReplies'][-1]['text'], 'Miss you 🫶')
+        self.assertEqual(state['macReplies'][0]['id'], '10')
+
+    def test_mac_reply_roundtrip_and_limit(self):
+        request = Mock(path='/api/mac-reply')
+        request.read_body.return_value = {'text': 'Miss you 🫶'}
+        with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            save.assert_called_once()
+        self.assertEqual(bridge.snapshot(self.data, self.now)['macReplies'][0]['text'], 'Miss you 🫶')
+        request.read_body.return_value = {'text': 'x' * 161}
+        with patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            save.assert_not_called()
+
     def test_call_information_only_on_fresh_heartbeat(self):
         state = self.heartbeat(callName='Example call', longEvent=True)
         self.assertEqual(state['callName'], 'Example call')

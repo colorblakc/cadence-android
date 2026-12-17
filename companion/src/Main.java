@@ -285,7 +285,7 @@ public class Main extends Activity {
     void start(){ startForegroundService(new Intent(this,Monitor.class)); }
     @JavascriptInterface public String data(){return prefs.getString("data","{}");}
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
-    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free"));}
+    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages"));}
     @JavascriptInterface public void toggle(String key,boolean value){
         if(key.matches("free|stream|begin|reminder|rotation|goodnight|plans")) prefs.edit().putBoolean(key,value).apply();
     }

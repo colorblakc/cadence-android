@@ -53,6 +53,9 @@ def snapshot(data, now):
                   shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
     result['commandResults'] = [dict(id=x.get('id'), status=x.get('status')) for x in data.get('commandResults', [])[-50:]
                                 if isinstance(x, dict) and x.get('status') in ('added', 'exists')]
+    result['macReplies'] = [dict(id=x['id'], text=x['text'], at=x['at']) for x in data.get('macReplies', [])[-50:]
+                            if isinstance(x, dict) and isinstance(x.get('id'), str) and isinstance(x.get('text'), str)
+                            and isinstance(x.get('at'), int) and not isinstance(x.get('at'), bool) and 0 < len(x['text']) <= 160]
     eta = data.get('eta')
     if isinstance(eta, dict) and isinstance(eta.get('at'), (int, float)) and isinstance(eta.get('label'), str):
         result['eta'] = {'at': eta['at'], 'label': eta['label'][:50], 'name': str(eta.get('name', 'baby mashooka'))[:60], 'message': str(eta.get('message', ''))[:160]}
