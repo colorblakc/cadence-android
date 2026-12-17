@@ -69,9 +69,13 @@ public class Main extends Activity {
         Updater.cleanupInstalled(this);
         try{UpdateJob.schedule(this);}catch(RuntimeException ignored){}
         Updater.check(this,false);
-        if(prefs.getBoolean("run",false))try{start();}catch(RuntimeException e){prefs.edit().putString("status","Monitoring paused · open settings to reconnect").apply();}
+        if(prefs.getBoolean("run",false))syncMonitoring();
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},1);
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(prefs.getBoolean("run",false))syncMonitoring();
     }
     @Override public void onBackPressed(){
         page.evaluateJavascript("(typeof settingsPage !== 'undefined' && settingsPage) ? (settingsNavigate(''), true) : false", result->{
@@ -99,8 +103,8 @@ public class Main extends Activity {
             o.put("monitor",prefs.getBoolean("run",false));
             o.put("paired",prefs.contains("code"));
             o.put("quiet",prefs.getBoolean("quiet",false));
-            o.put("quietStart",prefs.getString("quietStart","22:00"));
-            o.put("quietEnd",prefs.getString("quietEnd","07:00"));
+            o.put("quietStart",prefs.getString("quietStart","00:00"));
+            o.put("quietEnd",prefs.getString("quietEnd","06:00"));
             o.put("message",prefs.getString("message","Vadu is free now"));
             o.put("startMessage",prefs.getString("startMessage","Vadu is on a call"));
             o.put("rotationMessages",prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
@@ -127,7 +131,7 @@ public class Main extends Activity {
     @JavascriptInterface public void resume(){runOnUiThread(()->{
         if(!prefs.contains("code")){prefs.edit().putString("status","Pair with Cadence").apply();return;}
         prefs.edit().putBoolean("run",true).putString("status","Connecting…").apply();
-        start();
+        syncMonitoring();
     });}
     @JavascriptInterface public void quiet(boolean enabled,String start,String end){
         if(start.matches("([01][0-9]|2[0-3]):[0-5][0-9]") && end.matches("([01][0-9]|2[0-3]):[0-5][0-9]"))
@@ -280,6 +284,18 @@ public class Main extends Activity {
             Sounds.select(this,data.getData());
     }
     void start(){ startForegroundService(new Intent(this,Monitor.class)); }
+    void syncMonitoring(){
+        if(!prefs.contains("code"))return;
+        long nowMs=System.currentTimeMillis();
+        JSONObject d=Monitor.readSavedData(prefs);
+        ShiftSchedule schedule=ShiftSchedule.fromData(d,nowMs);
+        boolean activeCall=d.optBoolean("online") && d.optLong("start")>0 && nowMs-d.optLong("seen")<45000L;
+        if(schedule.inShift || activeCall){
+            if(!Monitor.running)try{start();}catch(RuntimeException e){prefs.edit().putString("status","Monitoring paused · open settings to reconnect").apply();}
+        }else{
+            Monitor.refreshOnce(this);
+        }
+    }
     @JavascriptInterface public String data(){
         try {
             JSONObject o=new JSONObject(prefs.getString("data","{}"));
@@ -290,14 +306,17 @@ public class Main extends Activity {
         }catch(Exception e){return "{}";}
     }
     @JavascriptInterface public String status(){return prefs.getString("status","Pair with Cadence");}
-    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages"));}
+    @JavascriptInterface public boolean enabled(String key){return prefs.getBoolean(key,key.equals("free")||key.equals("partnerMessages")||key.equals("goodnight"));}
     @JavascriptInterface public void toggle(String key,boolean value){
         if(key.matches("free|stream|begin|reminder|rotation|goodnight|plans")) prefs.edit().putBoolean(key,value).apply();
     }
     @JavascriptInterface public void stop(){
         runOnUiThread(()->{
             prefs.edit().putBoolean("run",false).putString("status","Monitoring paused").apply();
+            ShiftStartJob.cancel(this);
             stopService(new Intent(this,Monitor.class));
+            NotificationManager nm=getSystemService(NotificationManager.class);
+            if(nm!=null)nm.cancel(1);
             Widget.refresh(this);
         });
     }
@@ -307,6 +326,7 @@ public class Main extends Activity {
             prefs.edit().putString("status","Enter the full pairing code").apply(); return;
         }
         runOnUiThread(()->{
+            ShiftStartJob.cancel(this);
             stopService(new Intent(this,Monitor.class));
             prefs.edit().putString("code",t).putBoolean("run",true)
                 .remove("data").putString("status","Connecting…").apply();

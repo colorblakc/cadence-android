@@ -4,13 +4,14 @@ const themeStripe=key=>'linear-gradient(90deg,'+themeColors[key].map((color,i,al
 let replyText='',replyOpen=false,replyCategory='love',replyAvatar='booth_heart',avatarOpen=false;
 const avatarPoses=['corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'];
 const poseLabel=p=>p.replace('booth_','').replace('_',' ');
+function vaduAvatarPath(p){const pose=avatarPoses.includes(p)?p:'booth_heart';return 'avatars/vadu_'+pose+(pose.startsWith('booth_')?'.png':'.svg')}
 function avatarPath(p){return 'avatars/jaanu_'+p+(p.startsWith('booth_')?'.png':'.svg')}
 function dismissedNotes(){try{return JSON.parse(localStorage.getItem('dismissedMacNotes')||'[]')}catch(e){return []}}
 function dismissMacNote(id){try{localStorage.setItem('dismissedMacNotes',JSON.stringify([...new Set([...dismissedNotes(),id])].slice(-200)))}catch(e){}draw()}
 const replyPresets=['Vadu, waiting for you 🥺','Vadu darling, come back soon 💕','Majha baal, I miss you 🫶','Bacchu, take your time ❤️','Bhondu, you owe me cuddles 😤💕','Golya, I’m thinking of you 🥰','Motu, come to me when you’re free 🤍','I miss you so much, Vadu 🥺❤️','Missing you extra today, bacchu 🫂','Can’t wait to see you, majha baal 💕','Don’t talk to me right now.','Fine, do your work, laters.','I’m a little upset. Let’s talk later.'];
 let selectedLeaveType='paid_leave';
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
-let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false,tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourStatePushed=false;
+let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false,tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false;
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
@@ -112,7 +113,7 @@ function draw(){
     }
     if(Phone.mode()==='jaanu' && Array.isArray(d.macReplies) && d.macReplies.length){
       const dismissed=dismissedNotes();const notes=d.macReplies.filter(item=>item && typeof item.id==='string' && typeof item.text==='string' && item.text.trim() && Number(item.at)>0 && now-Number(item.at)<12*3600000 && Number(item.at)<=now+300000 && !dismissed.includes(item.id)).slice(-5);
-      if(notes.length){const lastPose=avatarPoses.includes(notes[notes.length-1].avatar)?notes[notes.length-1].avatar:'booth_heart';const portrait='avatars/vadu_'+lastPose+(lastPose.startsWith('booth_')?'.png':'.svg');html+=`<section class="avatar-message partner-note"><img src="${portrait}" alt=""><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissMacNote(this.dataset.id)">×</button><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div>`).join('')}</div></div></section>`;}
+      if(notes.length){html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissMacNote(this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
     }
     if(Phone.mode()==='jaanu'){
       const lastId=Phone.replyLastId(), receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
@@ -174,7 +175,7 @@ function draw(){
     html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b><span class="settings-indicator is-down" aria-hidden="true"></span></b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="reconnect()"><span>Connection<small>${status}</small></span><b>Reconnect</b></button>${pairing?pairForm():''}${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause</b></button>':''}</section>`;
     html+='<div class="group-title">NOTIFICATIONS</div><section class="settings-group">';
     if(jaanu){
-      html+=toggle('partnerMessages','Messages from Vadu','Get a notification when Vadu sends a note.')+toggle('free','Vadu is free','Alert when Vadu finishes and the portal is idle.')+toggle('begin','Vadu is on a call','When Vadu starts working.')+toggle('stream','Stream ended','Vadu may still be working.')+toggle('reminder','Next-call reminder','Up to five minutes before the next call.')+toggle('plans','Time together','When at least an hour remains before the next known call.')+toggle('goodnight','Goodnight','When the scheduled shift has ended and Vadu is idle.')+toggle('rotation','Rotate messages','Use your chosen messages for finished-call alerts.');
+      html+=toggle('partnerMessages','Messages from Vadu','Get a notification when Vadu sends a note.')+toggle('free','Vadu is free','Alert when Vadu finishes and the portal is idle.')+toggle('begin','Vadu is on a call','When Vadu starts working.')+toggle('stream','Stream ended','Vadu may still be working.')+toggle('reminder','Next-call reminder','Up to five minutes before the next call.')+toggle('plans','Time together','When at least an hour remains before the next known call.')+toggle('goodnight','Shift ended','Notify once when shift ends that Vadu is probably sleeping.')+toggle('rotation','Rotate messages','Use your chosen messages for finished-call alerts.');
     }else html+='<div class="setting-copy">Cadence alerts you when a call appears on the PC or work begins. Free-time and romantic alerts are off in Vadu mode.</div>';
     html+=`<label class="setting-row"><span>Quiet hours<small>Mute call alerts during these hours in this phone’s local time.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label><div class="setting-row quiet-row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div></section>`;
     if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Call alert sound<small class="sound-selected">${soundThumb(Phone.soundLabel())}${safe(Phone.soundLabel())}</small><button class="link" onclick="soundOpen=!soundOpen;draw()">Choose sound</button></span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M8 5.5v13l10-6.5z" fill="currentColor"/></svg></button></div>${soundOpen?`<div class="sound-list">${['Well well well','Mmm yapaapaa','Muhehehe','Uiiiaauuuiaaii'].map((name,i)=>`<button class="setting-row" onclick="Phone.selectBuiltin(${i});draw()"><span class="sound-option">${soundThumb(name)}${name}</span><b><span class="settings-indicator ${Phone.soundLabel()===name?'is-selected':''}" aria-hidden="true"></span></b></button>`).join('')}<button class="setting-row" onclick="Phone.chooseSound()"><span>Choose MP3 or OGG from phone</span></button></div>`:''}</section>`;
@@ -205,6 +206,7 @@ function draw(){
     reconcile(main,fresh);
     previous=html;
   }
+  if(document.querySelector('#cadence-tour'))positionTourSpotlight();
 }
 function saveLeaveAdmin(){const field=document.querySelector('#leave-admin-code');if(field)Phone.setAdminCode(field.value);draw();}
 function saveLeave(){
@@ -261,9 +263,10 @@ function changeTheme(name){
   if(document.startViewTransition&&!reduced.matches)document.startViewTransition(apply);
   else apply();
 }
-function select(i){
-  const direction=Math.sign(i-tab);
-  tab=i;moveIndicator();tabs.forEach((b,k)=>b.setAttribute('aria-selected',k===i));draw();window.scrollTo(0,0);
+function select(i,instant){
+  const changed=tab!==i, direction=instant?0:Math.sign(i-tab);
+  tab=i;moveIndicator();tabs.forEach((b,k)=>b.setAttribute('aria-selected',k===i));draw();
+  if(!instant||changed)window.scrollTo(0,0);
   if(direction&&!reduced.matches)main.animate([{opacity:.25,transform:'translateX('+direction*16+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:300,easing:'cubic-bezier(.16,1,.3,1)'});
 }
 tabs.forEach((b,i)=>b.onclick=()=>select(i));
@@ -295,19 +298,79 @@ const tourSteps={
   [2,'Leaves','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
   [3,'Your alerts','Choose Vadu mode for PC call alerts and check connection, notification and battery status.','[data-setting="CONNECTION"] details'],
   [3,'Call alerts','Call-start alerts are for Vadu mode. Free-time and romantic alerts belong to Jaanu mode.','[data-setting="NOTIFICATIONS"]'],
-  [3,'Themes and widgets','Choose your Cadence palette, then add a widget from your home screen.','[data-setting="APPEARANCE"] [data-theme]'],
+  [3,'Themes and widgets','Choose your Cadence palette, then add a widget from your home screen.','[data-setting="APPEARANCE"] .palette'],
   [0,'Notes from Jaanu 💌','Her notes arrive in your Mac HUD as a thought bubble. Reply there with text and emoji.']
  ]
 };
 let tourIndex=0,tourMode='';
 function maybeTour(){try{if(!localStorage.getItem('cadence-tour-v1-'+Phone.mode()))startTour()}catch(e){}}
 function startTour(){tourReturnFocus=document.activeElement;tourMode=Phone.mode();tourIndex=0;renderTour()}
-function closeTour(){try{localStorage.setItem('cadence-tour-v1-'+tourMode,'done')}catch(e){}document.querySelector('#cadence-tour')?.remove();if(tourKeyHandler){document.removeEventListener('keydown',tourKeyHandler);tourKeyHandler=null}if(tourPopHandler){window.removeEventListener('popstate',tourPopHandler);tourPopHandler=null}if(tourStatePushed){tourStatePushed=false;history.back()}tourReturnFocus?.focus?.();tourReturnFocus=null}
+function findTourTarget(step){
+ const title=step[1];
+ if(step[3])return document.querySelector(step[3]);
+ if(title.includes('note for Vadu'))return document.querySelector('.reply-box');
+ if(title.includes('Timeline')||title.includes('timeline'))return document.querySelector('.track')||document.querySelector('.phone-timeline');
+ if(title.includes('timer')||title.includes('timers'))return document.querySelector('.metric');
+ return document.querySelector(`nav button:nth-child(${step[0]+1})`);
+}
+function positionTourSpotlight(){
+ const el=document.querySelector('#cadence-tour');
+ if(!el)return;
+ const step=tourSteps[tourMode]?.[tourIndex];
+ const target=step?findTourTarget(step):null;
+ const card=el.querySelector('.tour-card');
+ let spot=el.querySelector('.tour-spotlight');
+ if(!target){spot?.remove();el.classList.remove('has-spotlight','tour-top');return;}
+ const rect=target.getBoundingClientRect();
+ if(rect.width<=0||rect.height<=0){spot?.remove();el.classList.remove('has-spotlight','tour-top');return;}
+ if(card){
+  const cs=getComputedStyle(el);
+  const padTop=parseFloat(cs.paddingTop)||20,padBottom=parseFloat(cs.paddingBottom)||24;
+  const cardHeight=card.offsetHeight;
+  const bottomClear=(innerHeight-padBottom-cardHeight)-rect.bottom;
+  const topClear=rect.top-(padTop+cardHeight);
+  el.classList.toggle('tour-top',bottomClear<12&&topClear>bottomClear);
+ }
+ const top=Math.max(4,rect.top-4),left=Math.max(4,rect.left-4);
+ const right=Math.min(innerWidth-4,rect.right+4),bottom=Math.min(innerHeight-4,rect.bottom+4);
+ const width=Math.max(0,right-left),height=Math.max(0,bottom-top);
+ if(width<=0||height<=0){spot?.remove();el.classList.remove('has-spotlight');return;}
+ if(!spot){spot=document.createElement('div');spot.className='tour-spotlight';el.prepend(spot);}
+ spot.style.cssText=`top:${top}px;left:${left}px;width:${width}px;height:${height}px`;
+ el.classList.add('has-spotlight');
+}
+function closeTour(){
+ try{localStorage.setItem('cadence-tour-v1-'+tourMode,'done')}catch(e){}
+ document.body.classList.remove('tour-active');
+ document.querySelector('#cadence-tour')?.remove();
+ if(tourKeyHandler){document.removeEventListener('keydown',tourKeyHandler);tourKeyHandler=null}
+ if(tourResizeHandler){window.removeEventListener('resize',tourResizeHandler);tourResizeHandler=null}
+ if(tourScrollHandler){window.removeEventListener('scroll',tourScrollHandler);tourScrollHandler=null}
+ if(tourPopHandler){window.removeEventListener('popstate',tourPopHandler);tourPopHandler=null}
+ if(tourStatePushed){tourStatePushed=false;history.back()}
+ tourReturnFocus?.focus?.();tourReturnFocus=null
+}
 function renderTour(){
  if(tourKeyHandler){document.removeEventListener('keydown',tourKeyHandler);tourKeyHandler=null}
- const steps=tourSteps[tourMode],step=steps[tourIndex],title=step[1];settingsPage=step[3]?.includes('PERSONAL TOUCHES')?'PERSONAL TOUCHES':step[3]?.includes('NOTIFICATIONS')?'NOTIFICATIONS':step[3]?.includes('APPEARANCE')?'APPEARANCE':step[3]?.includes('CONNECTION')?'CONNECTION':'';select(step[0]);document.querySelector('#cadence-tour')?.remove();
- const selector=step[3]||(title.includes('note for Vadu')?'.reply-box':title.includes('Timeline')||title.includes('timeline')?'.track':title.includes('timer')||title.includes('timers')?'.metric':`nav button:nth-child(${step[0]+1})`);
- const target=document.querySelector(selector);if(target)target.scrollIntoView({block:'center',behavior:reduced.matches?'instant':'smooth'});
- const el=document.createElement('div');el.id='cadence-tour';el.className='tour-overlay';el.innerHTML=`<div class="tour-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="tour-title"><div class="tour-meta">${tourIndex+1} / ${steps.length}<button aria-label="Close tour" onclick="closeTour()">×</button></div><h2 id="tour-title">${safe(step[1])}</h2><p>${safe(step[2])}</p><div class="tour-actions"><button onclick="closeTour()">Skip</button>${tourIndex?'<button onclick="tourIndex--;renderTour()">Back</button>':''}<button class="tour-next" onclick="${tourIndex===steps.length-1?'closeTour()':'tourIndex++;renderTour()'}">${tourIndex===steps.length-1?'Done':'Next'}</button></div></div>`;document.body.appendChild(el);el.querySelector('.tour-card').focus();tourKeyHandler=e=>{if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();closeTour();return}if(e.key==='Tab'){const f=[...el.querySelectorAll('button')],i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}};document.addEventListener('keydown',tourKeyHandler);if(!tourStatePushed){history.pushState({cadenceTour:true},'','#tour');tourStatePushed=true}tourPopHandler=()=>{tourStatePushed=false;closeTour()};window.addEventListener('popstate',tourPopHandler,{once:true});
- if(target){const rect=target.getBoundingClientRect();const spot=document.createElement('div');spot.className='tour-spotlight';spot.style.cssText=`top:${Math.max(4,rect.top-4)}px;left:${Math.max(4,rect.left-4)}px;width:${Math.min(rect.width+8,innerWidth-8)}px;height:${Math.min(rect.height+8,innerHeight-8)}px`;el.prepend(spot)}
+ document.body.classList.add('tour-active');
+ main.getAnimations?.().forEach(a=>a.cancel());
+ document.querySelectorAll('details[data-animating]').forEach(d=>{d.getAnimations?.().forEach(a=>a.cancel());delete d.dataset.animating;d.style.overflow='';});
+ const steps=tourSteps[tourMode],step=steps[tourIndex];
+ settingsPage=step[3]?.includes('PERSONAL TOUCHES')?'PERSONAL TOUCHES':step[3]?.includes('NOTIFICATIONS')?'NOTIFICATIONS':step[3]?.includes('APPEARANCE')?'APPEARANCE':step[3]?.includes('CONNECTION')?'CONNECTION':'';
+ select(step[0],true);
+ document.querySelector('#cadence-tour')?.remove();
+ const target=findTourTarget(step);
+ if(target){
+  if(target.closest('nav'))window.scrollTo(0,0);
+  else target.scrollIntoView({block:'center',behavior:'instant'});
+ }
+ const el=document.createElement('div');el.id='cadence-tour';el.className='tour-overlay';
+ el.innerHTML=`<div class="tour-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="tour-title"><div class="tour-meta">${tourIndex+1} / ${steps.length}<button aria-label="Close tour" onclick="closeTour()">×</button></div><h2 id="tour-title">${safe(step[1])}</h2><p>${safe(step[2])}</p><div class="tour-actions"><button onclick="closeTour()">Skip</button>${tourIndex?'<button onclick="tourIndex--;renderTour()">Back</button>':''}<button class="tour-next" onclick="${tourIndex===steps.length-1?'closeTour()':'tourIndex++;renderTour()'}">${tourIndex===steps.length-1?'Done':'Next'}</button></div></div>`;
+ document.body.appendChild(el);el.querySelector('.tour-card').focus({preventScroll:true});
+ positionTourSpotlight();
+ tourKeyHandler=e=>{if(e.key==='Escape'||e.key==='Backspace'){e.preventDefault();closeTour();return}if(e.key==='Tab'){const f=[...el.querySelectorAll('button')],i=f.indexOf(document.activeElement);if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus()}else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus()}}};
+ document.addEventListener('keydown',tourKeyHandler);
+ if(!tourResizeHandler){tourResizeHandler=()=>positionTourSpotlight();window.addEventListener('resize',tourResizeHandler);}
+ if(!tourScrollHandler){tourScrollHandler=()=>positionTourSpotlight();window.addEventListener('scroll',tourScrollHandler,{passive:true});}
+ if(!tourStatePushed){history.pushState({cadenceTour:true},'','#tour');tourStatePushed=true;tourPopHandler=()=>{tourStatePushed=false;closeTour()};window.addEventListener('popstate',tourPopHandler,{once:true});}
 }

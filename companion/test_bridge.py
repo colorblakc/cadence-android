@@ -166,6 +166,15 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(result['used'], 1)
         self.assertEqual(bridge.leave(ledger, '2027-09-01')['accrued'], 18)
 
+    def test_snapshot_includes_shift_timings(self):
+        state = bridge.snapshot(self.data, self.now)
+        self.assertEqual(state['shiftStart'], '18:30')
+        self.assertEqual(state['shiftEnd'], '04:00')
+        self.data['ledger']['shift'] = {'start': '19:30', 'end': '05:00'}
+        updated = bridge.snapshot(self.data, self.now)
+        self.assertEqual(updated['shiftStart'], '19:30')
+        self.assertEqual(updated['shiftEnd'], '05:00')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -48,9 +48,11 @@ def snapshot(data, now):
         name = ' · '.join(str(r.get(k) or '').strip() for k in ('ticker', 'company', 'event') if r.get(k))[:240]
         a, b, old_name = calls.get(key, (start, end, name))
         calls[key] = min(a, start), max(b, end), old_name or name
+    shift = data.get('ledger', {}).get('shift') or {}
     result = dict(seen=seen, finished=data.get("finished", 0), online=online, calls=sorted(calls.values(), reverse=True),
                   leave=leave(data.get('ledger', {}), local(now).date().isoformat()),
-                  shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
+                  shiftStart=shift.get('start') or '18:30',
+                  shiftEnd=shift.get('end') or '04:00')
     result['commandResults'] = [dict(id=x.get('id'), status=x.get('status')) for x in data.get('commandResults', [])[-50:]
                                 if isinstance(x, dict) and x.get('status') in ('added', 'exists')]
     result['macReplies'] = [dict(id=x['id'], text=x['text'], at=x['at'], avatar=x.get('avatar', 'booth_heart') if x.get('avatar', 'booth_heart') in {'corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'} else 'booth_heart') for x in data.get('macReplies', [])[-50:]
