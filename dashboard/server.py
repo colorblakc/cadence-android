@@ -6,7 +6,9 @@ data/rt-data.json next to this file. Only this machine can reach it.
 
   python3 dashboard/server.py
 """
+import datetime
 import json
+import re
 import os
 import sys
 import threading
@@ -146,6 +148,33 @@ class Handler(SimpleHTTPRequestHandler):
         body = self.read_body()
         if body is None:
             return self.send_json({"error": "bad json"}, 400)
+        if self.path == "/api/leave-command":
+            command = body if isinstance(body, dict) else {}
+            cid, day, kind, note = (command.get(k) for k in ("id", "day", "type", "note"))
+            if (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)
+                    or not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)
+                    or kind not in ("paid_leave", "personal_leave")
+                    or not isinstance(note, str) or len(note) > 240 or any(ord(c) < 32 for c in note)):
+                return self.send_json({"error": "invalid leave entry"}, 400)
+            try:
+                datetime.date.fromisoformat(day)
+            except ValueError:
+                return self.send_json({"error": "invalid date"}, 400)
+            with LOCK:
+                data = read_data()
+                results = data.setdefault("commandResults", [])
+                existing = next((r for r in results if r.get("id") == cid), None)
+                if existing is None:
+                    ledger = data.setdefault("ledger", {})
+                    days = ledger.setdefault("days", {})
+                    status = "exists" if day in days else "added"
+                    if status == "added":
+                        days[day] = {"type": kind, "label": note.strip()}
+                    existing = {"id": cid, "status": status, "at": int(time.time()*1000)}
+                    results.append(existing)
+                    data["commandResults"] = results[-200:]
+                    write_data(data)
+            return self.send_json({"ok": True, "status": existing["status"]})
         if self.path == "/api/eta":
             duration = body.get("duration") if isinstance(body, dict) else None
             if duration not in ("<1 hour", "1–2 hours", "2–3 hours", "3–4 hours", "4+ hours"):

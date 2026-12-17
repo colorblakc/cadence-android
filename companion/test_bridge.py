@@ -44,6 +44,20 @@ class CompanionTests(unittest.TestCase):
         self.assertEqual(first['finished'], later['finished'])
         self.assertEqual(first['idle'], later['idle'])
 
+    def test_leave_command_is_idempotent_and_does_not_replace(self):
+        command = {'id': '47d20df5-11b2-4e76-9440-445c3cb28811', 'day': '2026-12-20', 'type': 'paid_leave', 'note': 'Holiday'}
+        request = Mock(path='/api/leave-command')
+        request.read_body.return_value = command
+        with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data') as save:
+            server.Handler.do_POST(request)
+            self.assertEqual(self.data['ledger']['days'][command['day']]['label'], 'Holiday')
+            server.Handler.do_POST(request)
+            self.assertEqual(save.call_count, 1)
+            request.read_body.return_value = dict(command, id='47d20df5-11b2-4e76-9440-445c3cb28812', note='Replacement')
+            server.Handler.do_POST(request)
+            self.assertEqual(self.data['ledger']['days'][command['day']]['label'], 'Holiday')
+            self.assertEqual(self.data['commandResults'][-1]['status'], 'exists')
+
     def test_eta_endpoint_and_snapshot(self):
         request = Mock(path='/api/eta')
         request.read_body.return_value = {'duration': '2–3 hours', 'name': 'My sunshine 💗', 'message': 'Nearly there 🫶'}
@@ -76,14 +90,14 @@ class CompanionTests(unittest.TestCase):
         self.now += 60000
         self.assertFalse(self.heartbeat(portalIdle=True)['finished'])
 
-    def test_leave_snapshot_shares_upcoming_dates_without_notes(self):
+    def test_leave_snapshot_shares_requested_notes(self):
         self.data['ledger']['profile']['contractStart'] = '2026-01-01'
         today = bridge.local(self.now).date()
         future = (today + dt.timedelta(days=2)).isoformat()
         self.data['ledger']['days'][future] = dict(type='paid_leave', label='private note')
         result = self.heartbeat(portalIdle=True)['leave']
         self.assertEqual(result['upcoming'], [dict(day=future, type='paid_leave')])
-        self.assertNotIn('private note', json.dumps(result))
+        self.assertEqual(result['entries'][0]['note'], 'private note')
 
     def test_lost_heartbeat_is_offline(self):
         self.heartbeat(self.now, next=self.now + 120000)

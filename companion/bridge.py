@@ -27,7 +27,10 @@ def leave(ledger, today):
             by_month[day[:7]] = by_month.get(day[:7], 0) + 1
     upcoming = [dict(day=day, type=entry.get('type')) for day, entry in sorted(ledger.get('days', {}).items())
                 if today <= day and entry.get('type') in ('paid_leave', 'personal_leave')][:50]
-    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle, monthly=by_month, today=today, upcoming=upcoming)
+    entries = [dict(day=day, type=entry.get('type'), note=str(entry.get('label') or '')[:240])
+               for day, entry in sorted(ledger.get('days', {}).items(), reverse=True)
+               if entry.get('type') in ('paid_leave', 'personal_leave')]
+    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle, monthly=by_month, today=today, upcoming=upcoming, entries=entries)
 
 
 def snapshot(data, now):
@@ -48,6 +51,8 @@ def snapshot(data, now):
     result = dict(seen=seen, finished=data.get("finished", 0), online=online, calls=sorted(calls.values(), reverse=True),
                   leave=leave(data.get('ledger', {}), local(now).date().isoformat()),
                   shiftEnd=data.get('ledger', {}).get('shift', {}).get('end', '04:00'))
+    result['commandResults'] = [dict(id=x.get('id'), status=x.get('status')) for x in data.get('commandResults', [])[-50:]
+                                if isinstance(x, dict) and x.get('status') in ('added', 'exists')]
     eta = data.get('eta')
     if isinstance(eta, dict) and isinstance(eta.get('at'), (int, float)) and isinstance(eta.get('label'), str):
         result['eta'] = {'at': eta['at'], 'label': eta['label'][:50], 'name': str(eta.get('name', 'baby mashooka'))[:60], 'message': str(eta.get('message', ''))[:160]}

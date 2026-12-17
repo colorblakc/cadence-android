@@ -1,5 +1,5 @@
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
-let tab=0, previous='', checklistOpen=false, settingsPage='';
+let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false;
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
@@ -30,7 +30,7 @@ function reconcile(node,fresh){
     if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;
     return;
   }
-  for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name))node.removeAttribute(name);
+  for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name) && !(name==='open' && node.classList.contains('leave-month')))node.removeAttribute(name);
   for(const {name,value} of fresh.attributes)if(node.getAttribute(name)!==value)node.setAttribute(name,value);
   if(node.tagName==='INPUT')node.checked=fresh.checked;
   const children=[...fresh.childNodes];
@@ -56,7 +56,11 @@ function draw(){
   document.documentElement.dataset.theme=Phone.theme();
   document.documentElement.dataset.mode=Phone.mode();
   document.documentElement.dataset.pastel=Phone.jaanuTheme();
+  document.documentElement.dataset.classic=Phone.mode()==='jaanu'&&Phone.gradients()?Phone.jaanuClassic():'';
+  document.documentElement.dataset.gradients=Phone.gradients()?'on':'off';
   const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
+  const pairing=status==='Pair with Cadence'||status==='Enter new pairing code'||status==='Check pairing code'||status==='Enter the full pairing code';
+  const pairForm=()=>`<div class="pair-inline"><b>Connect to Cadence</b><small>${status==='Check pairing code'?'That pairing code could not be verified. Enter it again.':status==='Enter the full pairing code'?'Enter the full pairing code.':'Enter your private pairing code.'}</small><input id="pair-code" type="password" autocomplete="off" placeholder="Pairing code" aria-label="Pairing code"><button class="btn steel" onclick="submitPair()">Connect</button></div>`;
   const start=live&&d.start, next=live&&d.next>now?d.next:0;
   const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
   const calls=(d.calls||[]).slice().reverse(),today=shift(now);
@@ -70,7 +74,7 @@ function draw(){
     html=heading(live?(start?(Phone.mode()==='jaanu'?'Vadu is on call':'On call'):(Phone.mode()==='jaanu'?'Vadu is free':'Idle')):'Offline',live?
       (start?'Working since ':'Free since ')+time(start||d.idle)+' IST':
       (status==='Live'?'Waiting for update':status)+(d.seen?' · Last seen '+date(d.seen)+' '+time(d.seen)+' IST':''));
-    if(!live)html+='<button class="btn" onclick="Phone.pair()">Connect to Cadence</button>';
+    if(!live)html+=pairing?pairForm():'<button class="btn" onclick="Phone.resume()">Reconnect</button>';
     const t=today*day;
     html+=`<div class="goals"><div class="datechip"><b>${ist(t,{day:'numeric'})}</b><span>${ist(t,{month:'short'})}</span></div><div class="g-val">Tonight · ${rows(today).length} call${rows(today).length===1?'':'s'}<small>Shift resets at 5:00 AM IST</small></div></div>`;
     if(live){
@@ -98,17 +102,28 @@ function draw(){
     html=heading('Leaves','Paid leave · Current cycle');
     if(l)html+=card('work','Available',n(l.accrued-l.used)+'<small>days</small>','Cycle started '+l.cycle)+card('tat','Accrued',n(l.accrued)+'<small>of '+l.annual+'</small>','Includes this month')+`<section><div class="row">Paid days used <b>${l.used}</b></div><div class="row">Monthly credit <b>${n(l.annual/12)}</b></div></section>`;
     else html+='<section>Leave balance unavailable</section>';
-    if(l && l.today && l.monthly){
-      let y=+l.cycle.slice(0,4), m=+l.cycle.slice(5,7)-1, last=l.today.slice(0,7), entries='';
-      while(true){
-        let k=y+'-'+String(m+1).padStart(2,'0'); if(k>last)break;
-        const count=l.monthly[k]||0, label=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,1)));
-        entries=`<div class="row"><span>${label}</span><b>${count?count+' paid day'+(count===1?'':'s'):'No paid leave'}</b></div>`+entries;
+    if(l && l.today && l.cycle){
+      const records=Array.isArray(l.entries)?l.entries.filter(x=>x && /^\d{4}-\d{2}-\d{2}$/.test(x.day) && (x.type==='paid_leave'||x.type==='personal_leave')):[];
+      const labels={paid_leave:'Paid leave',personal_leave:'Unpaid leave'};
+      const rows=items=>items.length?items.map(x=>`<div class="row leave-entry"><span>${safe(x.day)}<small>${safe(x.note||'')}</small></span><b>${labels[x.type]}</b></div>`).join(''):'<small>No leave recorded</small>';
+      const future=records.filter(x=>x.day>=l.today).sort((a,b)=>a.day.localeCompare(b.day));
+      html+='<section><h2>Upcoming leave</h2>'+rows(future)+'</section>';
+      let start=new Date(l.cycle+'T00:00:00Z'), end=new Date(start);end.setUTCFullYear(end.getUTCFullYear()+1);end.setUTCDate(end.getUTCDate()-1);
+      let y=start.getUTCFullYear(),m=start.getUTCMonth(),last=end.toISOString().slice(0,7),months='';
+      for(let i=0;i<14;i++){
+        const k=y+'-'+String(m+1).padStart(2,'0');if(k>last)break;
+        const entries=records.filter(x=>x.day.slice(0,7)===k && x.day>=l.cycle && x.day<=end.toISOString().slice(0,10));
+        const paid=entries.filter(x=>x.type==='paid_leave').length,unpaid=entries.filter(x=>x.type==='personal_leave').length;
+        const label=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,1)));
+        const summary=k>l.today.slice(0,7)?'Upcoming':(paid||unpaid)?[paid?paid+' paid':'',unpaid?unpaid+' unpaid':''].filter(Boolean).join(' · '):'No leave recorded';
+        months+=`<details class="leave-month"><summary><span>${label}</span><b>${summary} ⌄</b></summary>${rows(entries)}</details>`;
         if(++m===12){m=0;y++;}
       }
-      html+='<section><h2>Paid leave by month</h2>'+entries+'</section>';
-      html+='<section><h2>Upcoming leave</h2>'+(l.upcoming&&l.upcoming.length?l.upcoming.map(x=>`<div class="row"><span>${x.day}</span><b>${x.type==='paid_leave'?'Paid leave':'Unpaid leave'}</b></div>`).join(''):'<small>No upcoming leave recorded</small>')+'</section>';
+      html+='<section><h2>Leave by month</h2>'+months+'</section>';
+      if(Phone.mode()==='vadu'&&!Phone.adminPaired())html+=`<section class="leave-form"><h2>Enable leave editing</h2><small>Enter the private editing code to add leave from this phone.</small><label>Editing code<input id="leave-admin-code" type="password" autocomplete="off"></label><button class="btn steel" onclick="saveLeaveAdmin()">Enable editing</button><small>${safe(Phone.leaveStatus())}</small></section>`;
+      if(Phone.mode()==='vadu'&&Phone.adminPaired())html+=`<section class="leave-form"><h2>Add leave</h2><small>Save a paid or unpaid day to Cadence.</small><label>Date<input id="leave-day" type="date" value="${safe(l.today)}"></label><label>Type<select id="leave-type"><option value="paid_leave">Paid leave</option><option value="personal_leave">Unpaid leave</option></select></label><label>Note<input id="leave-note" type="text" maxlength="200" placeholder="Optional note"></label><button class="btn steel" onclick="saveLeave()">Save leave</button><small id="leave-status">${safe(Phone.leaveStatus())}</small></section>`;
     }
+
   }else{
     const checks=JSON.parse(Phone.checks()), jaanu=checks.mode==='jaanu';
     const last=d.seen?'Last update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
@@ -116,23 +131,23 @@ function draw(){
       ['App notifications',checks.notifications,'Allow alerts and the live timer.',"Phone.openSettings('notifications')"],
       ['Live timer',checks.live,'Show the ongoing notification.',"Phone.openSettings('live')"],
       ...(jaanu?[['Finished-call alert',checks.finished,'Allow the finished-call sound.',"Phone.openSettings('finished')"]]:[]),
-      ['Monitoring',checks.monitor,checks.paired?'Keep live updates running.':'Connect with the pairing code.',"Phone.resume()"],
-      ['Battery optimization',checks.battery,'Allow background activity for more reliable updates.',"Phone.openSettings('battery')"],
+      ['Monitoring',checks.monitor&&!pairing,pairing?'Enter the pairing code to connect.':checks.paired?'Keep live updates running.':'Connect with the pairing code.',"reconnect()"],
+      ['Battery optimization',checks.battery,checks.batteryExempt?'Exempt from Android battery optimization.':'Device-managed · Check your phone settings if updates are delayed.',"Phone.openSettings('battery')"],
       ['Background activity',!checks.restricted,checks.restricted?'Background activity is restricted.':'Android reports no restriction.',"Phone.openSettings('app')"]
     ];
-    const issues=items.filter(x=>!x[1]), row=([title,ok,note,action])=>`<button class="setting-row" onclick="${action}"><span>${title}<small>${note}</small></span><b class="${ok?'good':'attention'}">${ok?'On':'Review'} ›</b></button>`;
+    const issues=items.filter(x=>!x[1]), row=([title,ok,note,action])=>`<button class="setting-row" onclick="${action}"><span>${title}<small>${note}</small></span><b class="${ok?'good':'attention'}">${title==='Battery optimization'&&ok?(checks.batteryExempt?'Exempt':'Device-managed'):(ok?'On':'Review')} ›</b></button>`;
     const toggle=(key,title,note)=>`<label class="setting-row"><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`;
     html=heading('Settings','Make Cadence yours');
     if(issues.length&&!checks.hideChecklistReminder)html+=`<aside class="notice"><div><b>Some settings need attention</b><small>${issues.length} ${issues.length===1?'item':'items'} to review for reliable updates.</small></div><div class="notice-actions"><button onclick="openChecklist()">Review</button><button onclick="Phone.dismissChecklist();draw()">Don’t remind again</button></div></aside>`;
     html+=`<div class="group-title">YOUR MODE</div><section class="settings-group mode-group"><button class="setting-row" onclick="changeMode('vadu')"><span>Vadu<small>Current Cadence colors · PC call alerts</small></span><b>${!jaanu?'✓':''}</b></button><button class="setting-row" onclick="changeMode('jaanu')"><span>Jaanu<small>Pastel colors · Updates about Vadu</small></span><b>${jaanu?'✓':''}</b></button></section>`;
-    html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b>⌄</b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="Phone.pair()"><span>Connection<small>${status}</small></span><b>Connect ›</b></button>${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause ›</b></button>':''}</section>`;
+    html+=`<div class="group-title">CONNECTION</div><section class="settings-group"><details ${checklistOpen?'open':''} ontoggle="checklistOpen=this.open"><summary><span>Connection & notifications<small>${issues.length?issues.length+' to review':'All checks complete'} · ${last}</small></span><b>⌄</b></summary>${issues.length?issues.map(row).join(''):'<div class="setting-empty">No settings need attention.</div>'}${items.filter(x=>x[1]).length?`<div class="setting-subtitle">READY</div>${items.filter(x=>x[1]).map(row).join('')}`:''}</details><button class="setting-row" onclick="reconnect()"><span>Connection<small>${status}</small></span><b>Reconnect ›</b></button>${pairing?pairForm():''}${Phone.enabled('run')?'<button class="setting-row" onclick="Phone.stop()"><span>Live updates</span><b>Pause ›</b></button>':''}</section>`;
     html+='<div class="group-title">NOTIFICATIONS</div><section class="settings-group">';
     if(jaanu){
       html+=toggle('free','Vadu is free','Alert when Vadu finishes and the portal is idle.')+toggle('begin','Vadu is on a call','When Vadu starts working.')+toggle('stream','Stream ended','Vadu may still be working.')+toggle('reminder','Next-call reminder','Up to five minutes before the next call.')+toggle('plans','Time together','When at least an hour remains before the next known call.')+toggle('goodnight','Goodnight','When the scheduled shift has ended and Vadu is idle.')+toggle('rotation','Rotate messages','Use your chosen messages for finished-call alerts.');
     }else html+='<div class="setting-copy">Cadence alerts you when a call appears on the PC or work begins. Free-time and romantic alerts are off in Vadu mode.</div>';
     html+=`<label class="setting-row"><span>Quiet hours<small>Mute call alerts during these hours in this phone’s local time.</small></span><input type="checkbox" ${checks.quiet?'checked':''} onchange="saveQuiet(this.checked)"></label><div class="setting-row quiet-row"><span>From <input class="time-input" id="quiet-start" type="time" value="${checks.quietStart}" onchange="saveQuiet(${checks.quiet})"></span><span>Until <input class="time-input" id="quiet-end" type="time" value="${checks.quietEnd}" onchange="saveQuiet(${checks.quiet})"></span></div></section>`;
-    if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit ›</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit ›</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit ›</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small><button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()">▶</button></div></section>`;
-    if(jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="pastel-palette">${[['rainbow','Pastel Rainbow Fantasy'],['dreams','Pastel Dreams'],['lavender','Lavender Dream'],['cucumber','Cucumber Crush']].map(([key,name])=>`<button class="pastel-choice" data-palette="${key}" aria-pressed="${Phone.jaanuTheme()===key}" onclick="changePastel(this.dataset.palette)"><span class="palette-preview"></span><span>${name}</span><b>${Phone.jaanuTheme()===key?'✓':''}</b></button>`).join('')}</div></section>`;
+    if(jaanu)html+=`<div class="group-title">PERSONAL TOUCHES</div><section class="settings-group"><button class="setting-row" onclick="editStartMessage()"><span>Call-start message</span><b>Edit ›</b></button><button class="setting-row" onclick="editMessage()"><span>Finished-call message</span><b>Edit ›</b></button><button class="setting-row" onclick="editRotation()"><span>Rotating messages</span><b>Edit ›</b></button><label class="setting-row"><span>Heart on widget<small>Show a heart when Vadu is free.</small></span><input type="checkbox" ${checks.heart?'checked':''} onchange="Phone.heart(this.checked)"></label><div class="setting-row"><span>Call alert sound<small>${safe(Phone.soundLabel())}</small><button class="link" onclick="soundOpen=!soundOpen;draw()">Choose sound</button></span><button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()">▶</button></div>${soundOpen?`<div class="sound-list">${['Well well well','Mmm yapaapaa','Muhehehe','Uiiiaauuuiaaii'].map((name,i)=>`<button class="setting-row" onclick="Phone.selectBuiltin(${i});draw()"><span>${name}</span><b>${Phone.soundLabel()===name?'✓':''}</b></button>`).join('')}<button class="setting-row" onclick="Phone.chooseSound()"><span>Choose MP3 or OGG from phone</span><b>›</b></button></div>`:''}</section>`;
+    if(jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><label class="setting-row"><span>Gradients<small>Blend the palette colors across surfaces.</small></span><input type="checkbox" ${Phone.gradients()?'checked':''} onchange="Phone.setGradients(this.checked);draw()"></label><div class="pastel-palette">${[['rainbow','Pastel Rainbow Fantasy'],['dreams','Pastel Dreams'],['lavender','Lavender Dream'],['cucumber','Cucumber Crush']].map(([key,name])=>`<button class="pastel-choice" data-palette="${key}" aria-pressed="${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key}" onclick="changePastel(this.dataset.palette)"><span class="palette-preview"></span><span>${name}</span><b>${!Phone.jaanuClassic()&&Phone.jaanuTheme()===key?'✓':''}</b></button>`).join('')}</div><div class="setting-subtitle">CADENCE THEMES · GRADIENTS</div><div class="pastel-palette">${[['spectrum','Spectrum'],['aurora','Aurora'],['ember','Ember'],['lagoon','Lagoon']].map(([key,name])=>`<button class="pastel-choice classic-choice" data-palette="${key}" aria-pressed="${Phone.jaanuClassic()===key}" onclick="changeClassic(this.dataset.palette)"><span class="palette-preview"></span><span>${name}</span><b>${Phone.jaanuClassic()===key?'✓':''}</b></button>`).join('')}</div></section>`;
     if(!jaanu)html+=`<div class="group-title">APPEARANCE</div><section class="settings-group"><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{const key=name.toLowerCase();return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i></i>${name}</button>`;}).join('')}</div></section>`;
     html+='<div class="group-title">APP</div><section class="settings-group"><button class="setting-row" onclick="Phone.updates()"><span>Check for updates</span><b>›</b></button></section>';
     const fragment=document.createElement('div');fragment.innerHTML=html;
@@ -147,7 +162,7 @@ function draw(){
       'APPEARANCE':'<circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16z"/>',
       'APP':'<path d="M19 8a8 8 0 1 0 1 5M19 3v5h-5"/>'
     };
-    const menu=([key,name,icon,color])=>`<details class="settings-disclosure" ${settingsPage===key?'open':''} ontoggle="if(this.open && settingsPage!=='${key}'){settingsPage='${key}';draw()}else if(!this.open && settingsPage==='${key}'){settingsPage='';draw()}"><summary class="setting-row menu-row"><span><i class="settings-icon" style="--icon:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg></i>${name}</span><b>⌄</b></summary><div class="disclosure-content">${groups[key]||''}</div></details>`;
+    const menu=([key,name,icon,color])=>`<details class="settings-disclosure" data-setting="${key}" ${settingsPage===key?'open':''} ontoggle="if(this.open && settingsPage!=='${key}'){settingsPage='${key}';draw()}else if(!this.open && settingsPage==='${key}'){settingsPage='';draw()}"><summary class="setting-row menu-row"><span><i class="settings-icon" style="--icon:${color}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${icons[key]}</svg></i>${name}</span><b>⌄</b></summary><div class="disclosure-content">${groups[key]||''}</div></details>`;
     html=heading('Settings','')+notice+`<section class="settings-group settings-menu">${nav.slice(0,2).map(menu).join('')}</section><section class="settings-group settings-menu">${nav.slice(2,5).map(menu).join('')}</section>`+(nav.length>5?`<section class="settings-group settings-menu">${nav.slice(5).map(menu).join('')}</section>`:'');
 
 
@@ -159,10 +174,18 @@ function draw(){
     previous=html;
   }
 }
+function saveLeaveAdmin(){const field=document.querySelector('#leave-admin-code');if(field)Phone.setAdminCode(field.value);draw();}
+function saveLeave(){
+  const day=document.querySelector('#leave-day'),type=document.querySelector('#leave-type'),note=document.querySelector('#leave-note');
+  if(day&&type&&note){Phone.addLeave(day.value,type.value,note.value);draw();}
+}
+function submitPair(){const input=document.querySelector('#pair-code');if(input)Phone.submitPair(input.value);draw();}
+function reconnect(){Phone.resume();draw();}
 function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
 function changeMode(mode){Phone.setMode(mode);draw();}
-function changePastel(name){Phone.applyJaanuTheme(name);draw();}
+function changePastel(name){Phone.setJaanuClassic('');Phone.applyJaanuTheme(name);draw();}
+function changeClassic(name){Phone.setJaanuClassic(name);Phone.setGradients(true);draw();}
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
 function editRotation(){Phone.editRotation();}
 function editStartMessage(){const c=JSON.parse(Phone.checks());const v=prompt('Call-start message',c.startMessage);if(v!==null){Phone.startMessage(v);draw();}}

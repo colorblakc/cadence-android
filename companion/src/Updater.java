@@ -53,6 +53,21 @@ final class Updater {
     private static int installed(Context c)throws Exception{
         return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionCode;
     }
+    @SuppressWarnings("deprecation")
+    static void cleanupInstalled(Context c){
+        Context app=c.getApplicationContext();
+        worker.execute(()->{
+            try{
+                File apk=UpdateProvider.file(app);
+                if(!apk.isFile())return;
+                PackageManager pm=app.getPackageManager();
+                PackageInfo current=pm.getPackageInfo(app.getPackageName(),PackageManager.GET_SIGNATURES);
+                PackageInfo saved=pm.getPackageArchiveInfo(apk.getPath(),PackageManager.GET_SIGNATURES);
+                if(saved!=null && current.packageName.equals(saved.packageName) && saved.versionCode==current.versionCode
+                    && current.signatures!=null && current.signatures.length>0 && Arrays.equals(current.signatures,saved.signatures)) apk.delete();
+            }catch(Exception ignored){}
+        });
+    }
     static void check(Activity a,boolean manual){
         worker.execute(()->{
             try{
@@ -73,8 +88,10 @@ final class Updater {
             if(now-p.getLong("updateChecked",0)<6*60*60*1000L)return;
             try{
                 int code=latestCode();
-                p.edit().putLong("updateChecked",now).apply();
-                if(code<=installed(app) || p.getInt("updateNotified",0)>=code)return;
+                if(code<=installed(app) || p.getInt("updateNotified",0)>=code){
+                    p.edit().putLong("updateChecked",now).apply();
+                    return;
+                }
                 NotificationManager nm=app.getSystemService(NotificationManager.class);
                 nm.createNotificationChannel(new NotificationChannel("updates","App updates",NotificationManager.IMPORTANCE_DEFAULT));
                 if(!nm.areNotificationsEnabled() || nm.getNotificationChannel("updates").getImportance()==NotificationManager.IMPORTANCE_NONE)return;
@@ -83,7 +100,7 @@ final class Updater {
                 nm.notify(21,new Notification.Builder(app,"updates").setSmallIcon(R.drawable.mark)
                     .setContentTitle("A Cadence update is ready").setContentText("Tap to see what’s new and update.")
                     .setContentIntent(open).setAutoCancel(true).build());
-                p.edit().putInt("updateNotified",code).apply();
+                p.edit().putInt("updateNotified",code).putLong("updateChecked",now).apply();
             }catch(Exception ignored){}
         });
     }

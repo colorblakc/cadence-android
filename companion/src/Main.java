@@ -6,11 +6,23 @@ import android.os.*;
 import android.net.Uri;
 import android.provider.Settings;
 import org.json.JSONObject;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.io.OutputStream;
+import java.security.SecureRandom;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import android.util.Base64;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.*;
 
 public class Main extends Activity {
+    private final ExecutorService leaveWorker=Executors.newSingleThreadExecutor();
     WebView page;
     SharedPreferences prefs;
     public void onCreate(Bundle b) {
@@ -52,6 +64,7 @@ public class Main extends Activity {
         viewport.requestApplyInsets();
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
+        Updater.cleanupInstalled(this);
         Updater.check(this,false);
         if(prefs.getBoolean("run",false)) start();
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -77,7 +90,8 @@ public class Main extends Activity {
             o.put("notifications",n.areNotificationsEnabled());
             o.put("live",live==null || live.getImportance()!=NotificationManager.IMPORTANCE_NONE);
             o.put("finished",done.getImportance()!=NotificationManager.IMPORTANCE_NONE);
-            o.put("battery",power.isIgnoringBatteryOptimizations(getPackageName()));
+            o.put("batteryExempt",power.isIgnoringBatteryOptimizations(getPackageName()));
+            o.put("battery",!activity.isBackgroundRestricted());
             o.put("restricted",activity.isBackgroundRestricted());
             o.put("monitor",prefs.getBoolean("run",false));
             o.put("paired",prefs.contains("code"));
@@ -105,7 +119,7 @@ public class Main extends Activity {
         });
     }
     @JavascriptInterface public void resume(){runOnUiThread(()->{
-        if(!prefs.contains("code")){pair();return;}
+        if(!prefs.contains("code")){prefs.edit().putString("status","Pair with Cadence").apply();return;}
         prefs.edit().putBoolean("run",true).putString("status","Connecting…").apply();
         start();
     });}
@@ -158,7 +172,63 @@ public class Main extends Activity {
         }
     }
     @JavascriptInterface public void dismissChecklist(){prefs.edit().putBoolean("hideChecklistReminder",true).apply();}
+    @JavascriptInterface public boolean adminPaired(){return prefs.contains("adminCode");}
+    @JavascriptInterface public String leaveStatus(){
+        String id=prefs.getString("leavePending", "");
+        if(!id.isEmpty())try{
+            org.json.JSONArray results=new JSONObject(prefs.getString("data","{}")).optJSONArray("commandResults");
+            if(results!=null)for(int i=0;i<results.length();i++){
+                JSONObject result=results.optJSONObject(i);
+                if(result!=null && id.equals(result.optString("id"))){
+                    String status="added".equals(result.optString("status"))?"Leave added to Cadence.":"That date already has an entry in Cadence.";
+                    prefs.edit().remove("leavePending").putString("leaveStatus",status).apply();return status;
+                }
+            }
+        }catch(Exception ignored){}
+        return prefs.getString("leaveStatus","");
+    }
+    @JavascriptInterface public void setAdminCode(String code){
+        String value=code.trim();
+        if(!value.matches("[A-Za-z0-9_-]{43}")){prefs.edit().putString("leaveStatus","Enter the full editing code.").apply();return;}
+        prefs.edit().putString("adminCode",value).putString("leaveStatus","Editing code saved.").apply();
+    }
+    @JavascriptInterface public void addLeave(String day,String type,String note){
+        if(!"vadu".equals(mode()))return;
+        String code=prefs.getString("code",""), admin=prefs.getString("adminCode","");
+        try{java.time.LocalDate.parse(day);}catch(Exception e){prefs.edit().putString("leaveStatus","Choose a valid date.").apply();return;}
+        if(!type.matches("paid_leave|personal_leave") || note.length()>200 || note.chars().anyMatch(c->c<32) || admin.isEmpty() || code.isEmpty()){
+            prefs.edit().putString("leaveStatus","Check the date, note and editing code.").apply();return;
+        }
+        String id=UUID.randomUUID().toString();
+        prefs.edit().putString("leaveStatus","Sending…").apply();
+        leaveWorker.execute(()->{
+            HttpURLConnection conn=null;
+            try{
+                JSONObject payload=new JSONObject().put("id",id).put("day",day).put("type",type).put("note",note);
+                byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
+                Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+                aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
+                JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
+                conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/commands").openConnection();
+                conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
+                conn.setRequestProperty("Authorization","Bearer "+admin);conn.setRequestProperty("Content-Type","application/json");
+                try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
+                if(conn.getResponseCode()==403){prefs.edit().remove("adminCode").putString("leaveStatus","Editing code rejected. Enter it again.").apply();return;}
+                if(conn.getResponseCode()!=201)throw new java.io.IOException();
+                prefs.edit().putString("leavePending",id).putString("leaveStatus","Sent. Waiting for the Mac to save it…").apply();
+            }catch(Exception e){prefs.edit().putString("leaveStatus","Could not send. Check the connection and try again.").apply();}
+            finally{if(conn!=null)conn.disconnect();}
+        });
+    }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
+    @JavascriptInterface public String jaanuClassic(){return prefs.getString("jaanuClassic","");}
+    @JavascriptInterface public void setJaanuClassic(String value){
+        if(value.matches("|spectrum|aurora|ember|lagoon"))prefs.edit().putString("jaanuClassic",value).apply();
+    }
+    @JavascriptInterface public boolean gradients(){return prefs.getBoolean("jaanuGradients",false);}
+    @JavascriptInterface public void setGradients(boolean enabled){SharedPreferences.Editor e=prefs.edit().putBoolean("jaanuGradients",enabled);
+        if(!enabled)e.remove("jaanuClassic");
+        e.apply();}
     @JavascriptInterface public String jaanuTheme(){return prefs.getString("jaanuTheme","rainbow");}
     @JavascriptInterface public void applyJaanuTheme(String value){
         if(value.matches("rainbow|dreams|lavender|cucumber"))prefs.edit().putString("jaanuTheme",value).apply();
@@ -167,7 +237,11 @@ public class Main extends Activity {
     @JavascriptInterface public void applyTheme(String value){
         if(value.matches("spectrum|aurora|ember|lagoon"))prefs.edit().putString("theme",value).apply();
     }
-    @JavascriptInterface public boolean custom(){return prefs.contains("sound");}
+    @JavascriptInterface public boolean custom(){return prefs.getString("sound","").startsWith("content:");}
+    @JavascriptInterface public String soundLabel(){return Sounds.label(this);}
+    @JavascriptInterface public void selectBuiltin(int index){
+        if(index>=0 && index<Sounds.IDS.length)runOnUiThread(()->Sounds.select(this,Uri.parse("android.resource://"+getPackageName()+"/raw/"+Sounds.IDS[index])));
+    }
     @JavascriptInterface public void listen(){runOnUiThread(()->Sounds.preview(this));}
     @JavascriptInterface public void resetSound(){runOnUiThread(()->Sounds.select(this,null));}
     @JavascriptInterface public void chooseSound(){
@@ -195,27 +269,16 @@ public class Main extends Activity {
             Widget.refresh(this);
         });
     }
-    @JavascriptInterface public void pair(){
+    @JavascriptInterface public void submitPair(String code){
+        final String t=code.trim();
+        if(!t.matches("[a-zA-Z0-9_-]{43}")){
+            prefs.edit().putString("status","Enter the full pairing code").apply(); return;
+        }
         runOnUiThread(()->{
-            LinearLayout form=new LinearLayout(this);
-            form.setOrientation(LinearLayout.VERTICAL);
-            form.setPadding(42,24,42,0);
-            EditText token=new EditText(this);
-            token.setHint(prefs.contains("code")?"Leave blank to reconnect":"Paste private pairing code");
-            token.setInputType(129);
-            form.addView(token);
-            new AlertDialog.Builder(this).setTitle("Connect to Cadence").setView(form)
-                .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,id)->{
-                    String t=token.getText().toString().trim();
-                    if(t.isEmpty()) t=prefs.getString("code","");
-                    if(!t.matches("[a-zA-Z0-9_-]{43}")){
-                        Toast.makeText(this,"Paste the full pairing code",Toast.LENGTH_LONG).show(); return;
-                    }
-                    stopService(new Intent(this,Monitor.class));
-                    prefs.edit().putString("code",t).putBoolean("run",true)
-                        .remove("data").putString("status","Connecting…").apply();
-                    start();
-                }).show();
+            stopService(new Intent(this,Monitor.class));
+            prefs.edit().putString("code",t).putBoolean("run",true)
+                .remove("data").putString("status","Connecting…").apply();
+            start();
         });
     }
     public void onDestroy(){page.destroy(); super.onDestroy();}

@@ -3,6 +3,10 @@ import base64
 import hashlib
 import http.client
 import json
+import uuid
+import urllib.request
+import urllib.error
+from cryptography.exceptions import InvalidTag
 import os
 from pathlib import Path
 import re
@@ -61,20 +65,93 @@ def publish(settings, body):
         conn.close()
 
 
+def unseal(body, code):
+    envelope = json.loads(body)
+    key = hashlib.sha256(code.encode("utf-8")).digest()
+    iv = base64.b64decode(envelope["iv"], validate=True)
+    data = base64.b64decode(envelope["data"], validate=True)
+    if len(iv) != 12:
+        raise ValueError("Invalid nonce")
+    return json.loads(AESGCM(key).decrypt(iv, data, None))
+
+
+def request(settings, method, path, body=None, headers=None):
+    conn = http.client.HTTPSConnection(settings["host"], timeout=10)
+    try:
+        try:
+            conn.connect()
+        except socket.gaierror:
+            if time.time() >= settings.get("fallback_until", 0):
+                raise
+            conn._create_connection = lambda address, timeout, source: socket.create_connection(
+                (settings["fallback_ip"], address[1]), timeout, source)
+            conn.connect()
+        request_headers = {"Authorization": "Bearer " + settings["write"], "Content-Type": "application/json"}
+        request_headers.update(headers or {})
+        conn.request(method, path, body, request_headers)
+        response = conn.getresponse()
+        payload = response.read(1000001)
+        if len(payload)>1000000 or not 200 <= response.status < 300:
+            raise http.client.HTTPException("Relay returned HTTP " + str(response.status))
+        return payload
+    finally:
+        conn.close()
+
+
+def apply_leave(command):
+    # Route writes through the dashboard server so its process-local lock is respected.
+    req = urllib.request.Request("http://127.0.0.1:17832/api/leave-command",
+        data=json.dumps(command).encode(), method="POST",
+        headers={"Content-Type":"application/json", "X-RT":"1"})
+    with urllib.request.urlopen(req, timeout=5) as response:
+        result=json.load(response)
+        if result.get("status") not in ("added", "exists"):
+            raise ValueError("Unrecognized command result")
+        return result
+
 def main():
     settings = config()
     previous = None
+    previous_backup = None
     error = None
     while True:
         started = time.monotonic()
         try:
             now = int(time.time() * 1000)
-            state = snapshot(json.loads(DATA.read_text()), now)
+            data = json.loads(DATA.read_text())
+            if not isinstance(data, dict) or not isinstance(data.get("history"), list) or not isinstance(data.get("ledger"), dict):
+                raise ValueError("Incomplete dashboard data")
+            state = snapshot(data, now)
             if state != previous:
                 publish(settings, seal(state, settings["code"], now))
                 previous = state
+            if settings.get("backupKey"):
+                key = settings["backupKey"]
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key) or key == settings["code"]:
+                    raise ValueError("Invalid separate backup key")
+                content = json.dumps([data.get("history"), data.get("ledger")],sort_keys=True,separators=(",",":"))
+                digest = hashlib.sha256(content.encode()).digest()
+                if digest != previous_backup:
+                    request(settings, "PUT", "/backup", seal({"data": data}, key, now), {"X-Sequence":str(now)})
+                    previous_backup = digest
+            if settings.get("commandsEnabled"):
+                for entry in json.loads(request(settings,"GET","/commands")):
+                    worker_id=entry.get("id")
+                    if not isinstance(worker_id,int) or worker_id<=0:
+                        continue
+                    try:
+                        command=unseal(json.dumps(entry["body"]),settings["code"])
+                        if not isinstance(command,dict): raise ValueError("Invalid command")
+                        apply_leave(command)
+                    except (ValueError, KeyError, TypeError, InvalidTag):
+                        # Invalid encrypted or malformed commands cannot ever be applied.
+                        pass
+                    else:
+                        request(settings,"DELETE","/commands?id="+str(worker_id))
+                        continue
+                    request(settings,"DELETE","/commands?id="+str(worker_id))
             error = None
-        except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError) as exc:
+        except (OSError, http.client.HTTPException, ValueError, TypeError, AttributeError, urllib.error.URLError) as exc:
             message = type(exc).__name__
             if type(exc) is http.client.HTTPException:
                 message = str(exc)
