@@ -257,9 +257,21 @@ public class Main extends Activity {
             finally{if(conn!=null)conn.disconnect();}
         });
     }
-    static JSONArray readPendingReplies(SharedPreferences prefs){
-        try{return new JSONArray(prefs.getString("pendingReplies","[]"));}
+    private static JSONArray readJsonArray(SharedPreferences prefs,String key){
+        try{return new JSONArray(prefs.getString(key,"[]"));}
         catch(Exception ignored){return new JSONArray();}
+    }
+    static JSONArray readPendingReplies(SharedPreferences prefs){
+        return readJsonArray(prefs,"pendingReplies");
+    }
+    private static java.util.LinkedHashSet<String> readIdSet(SharedPreferences prefs,String key){
+        java.util.LinkedHashSet<String> set=new java.util.LinkedHashSet<>();
+        JSONArray arr=readJsonArray(prefs,key);
+        for(int i=0;i<arr.length();i++){
+            String id=arr.optString(i,"").trim();
+            if(!id.isEmpty())set.add(id);
+        }
+        return set;
     }
     static boolean hasPendingReply(SharedPreferences prefs,String id){
         if(id==null||id.isEmpty())return false;
@@ -272,9 +284,9 @@ public class Main extends Activity {
             return false;
         }
     }
-    private static void removePendingReplyHead(SharedPreferences prefs,String expectedId){
+    private static void removeQueueHead(SharedPreferences prefs,String key,String expectedId){
         synchronized(REPLY_LOCK){
-            JSONArray queue=readPendingReplies(prefs);
+            JSONArray queue=readJsonArray(prefs,key);
             if(queue.length()==0)return;
             if(expectedId!=null){
                 JSONObject first=queue.optJSONObject(0);
@@ -282,16 +294,60 @@ public class Main extends Activity {
             }
             JSONArray next=new JSONArray();
             for(int i=1;i<queue.length();i++)next.put(queue.opt(i));
-            prefs.edit().putString("pendingReplies",next.toString()).apply();
+            prefs.edit().putString(key,next.toString()).apply();
         }
     }
-    private static void scheduleReplyRetry(Context app,SharedPreferences prefs,String id){
-        if(id.equals(prefs.getString("replyLastId","")))
+    private static int putEncryptedToReplies(String code,JSONObject payload)throws Exception{
+        byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
+        Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+        aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
+        JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
+        HttpURLConnection conn=null;
+        try{
+            conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/replies").openConnection();
+            conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
+            try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
+            return conn.getResponseCode();
+        }finally{if(conn!=null)conn.disconnect();}
+    }
+    private static void scheduleQueueRetry(Context app,SharedPreferences prefs,String replyStatusId){
+        if(replyStatusId!=null&&replyStatusId.equals(prefs.getString("replyLastId","")))
             prefs.edit().putString("replyStatus","Waiting for connection · retrying…").apply();
         int[] delays={2,4,8,15,30};
         int delay=delays[Math.min(replyRetryAttempts,delays.length-1)];
         replyRetryAttempts++;
         replyRetryTask=REPLY_WORKER.schedule(()->flushPendingReplies(app),delay,TimeUnit.SECONDS);
+    }
+    static void queueMacReceipt(Context context,java.util.List<String> ids,String state){
+        if(context==null||ids==null||ids.isEmpty())return;
+        if(!"delivered".equals(state)&&!"seen".equals(state))return;
+        Context app=context.getApplicationContext();
+        SharedPreferences prefs=app.getSharedPreferences("live",0);
+        if(!"jaanu".equals(prefs.getString("mode","jaanu"))||prefs.getString("code","").isEmpty())return;
+        String sentKey="seen".equals(state)?"sentMacSeen":"sentMacDelivered";
+        boolean queued=false;
+        synchronized(REPLY_LOCK){
+            java.util.LinkedHashSet<String> sent=readIdSet(prefs,sentKey);
+            java.util.ArrayList<String> fresh=new java.util.ArrayList<>();
+            for(String raw:ids){
+                if(raw==null)continue;
+                String id=raw.trim();
+                if(!id.isEmpty()&&!sent.contains(id)){
+                    sent.add(id);
+                    fresh.add(id);
+                }
+            }
+            if(fresh.isEmpty())return;
+            while(sent.size()>200)sent.remove(sent.iterator().next());
+            JSONArray queue=readJsonArray(prefs,"pendingMacReceipts");
+            try{
+                queue.put(new JSONObject().put("type","mac_receipt").put("ids",new JSONArray(fresh)).put("state",state).put("at",System.currentTimeMillis()));
+                prefs.edit().putString("pendingMacReceipts",queue.toString()).putString(sentKey,new JSONArray(sent).toString()).apply();
+                queued=true;
+            }catch(Exception ignored){}
+        }
+        if(queued)flushPendingReplies(app);
     }
     static void flushPendingReplies(Context context){
         final Context app=context.getApplicationContext();
@@ -305,11 +361,11 @@ public class Main extends Activity {
                 JSONObject head;
                 synchronized(REPLY_LOCK){
                     JSONArray queue=readPendingReplies(prefs);
-                    if(queue.length()==0){replyRetryAttempts=0;return;}
+                    if(queue.length()==0)break;
                     head=queue.optJSONObject(0);
                 }
                 if(head==null||head.optString("id","").isEmpty()||head.optString("text","").isEmpty()){
-                    removePendingReplyHead(prefs,null);
+                    removeQueueHead(prefs,"pendingReplies",null);
                     continue;
                 }
                 String id=head.optString("id");
@@ -319,24 +375,15 @@ public class Main extends Activity {
                         prefs.edit().putString("replyStatus","Enter up to 160 characters and connect first.").apply();
                     return;
                 }
-                HttpURLConnection conn=null;
                 try{
                     JSONObject payload=new JSONObject()
                         .put("id",id)
                         .put("text",head.optString("text"))
                         .put("avatar",head.optString("avatar","booth_heart"))
                         .put("at",head.optLong("at",System.currentTimeMillis()));
-                    byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
-                    Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
-                    aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
-                    JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
-                    conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/replies").openConnection();
-                    conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
-                    conn.setRequestProperty("Authorization","Bearer "+Relay.readToken(code));conn.setRequestProperty("Content-Type","application/json");
-                    try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
-                    int status=conn.getResponseCode();
+                    int status=putEncryptedToReplies(code,payload);
                     if(status==200||status==201||status==204){
-                        removePendingReplyHead(prefs,id);
+                        removeQueueHead(prefs,"pendingReplies",id);
                         replyRetryAttempts=0;
                         if(id.equals(prefs.getString("replyLastId",""))){
                             prefs.edit().putString("replyStatus","Sent · waiting for Vadu’s Mac 💌").apply();
@@ -350,20 +397,72 @@ public class Main extends Activity {
                         return;
                     }
                     if(status==400||status==413){
-                        removePendingReplyHead(prefs,id);
+                        removeQueueHead(prefs,"pendingReplies",id);
                         replyRetryAttempts=0;
                         if(id.equals(prefs.getString("replyLastId","")))
                             prefs.edit().putString("replyStatus","Could not send message").apply();
                         continue;
                     }
-                    scheduleReplyRetry(app,prefs,id);
+                    scheduleQueueRetry(app,prefs,id);
                     return;
                 }catch(Exception e){
-                    scheduleReplyRetry(app,prefs,id);
+                    scheduleQueueRetry(app,prefs,id);
                     return;
-                }finally{if(conn!=null)conn.disconnect();}
+                }
+            }
+            while(true){
+                JSONObject head;
+                synchronized(REPLY_LOCK){
+                    JSONArray queue=readJsonArray(prefs,"pendingMacReceipts");
+                    if(queue.length()==0){replyRetryAttempts=0;return;}
+                    head=queue.optJSONObject(0);
+                }
+                JSONArray ids=head==null?null:head.optJSONArray("ids");
+                String state=head==null?"":head.optString("state","");
+                if(head==null||!"mac_receipt".equals(head.optString("type"))||ids==null||ids.length()==0||(!"delivered".equals(state)&&!"seen".equals(state))){
+                    removeQueueHead(prefs,"pendingMacReceipts",null);
+                    continue;
+                }
+                String code=prefs.getString("code","");
+                if(code.isEmpty())return;
+                try{
+                    JSONObject payload=new JSONObject()
+                        .put("type","mac_receipt")
+                        .put("ids",ids)
+                        .put("state",state)
+                        .put("at",head.optLong("at",System.currentTimeMillis()));
+                    int status=putEncryptedToReplies(code,payload);
+                    if(status==200||status==201||status==204){
+                        removeQueueHead(prefs,"pendingMacReceipts",null);
+                        replyRetryAttempts=0;
+                        continue;
+                    }
+                    if(status==403)return;
+                    if(status==400||status==413){
+                        removeQueueHead(prefs,"pendingMacReceipts",null);
+                        replyRetryAttempts=0;
+                        continue;
+                    }
+                    scheduleQueueRetry(app,prefs,null);
+                    return;
+                }catch(Exception e){
+                    scheduleQueueRetry(app,prefs,null);
+                    return;
+                }
             }
         });
+    }
+    @JavascriptInterface public void markMacRepliesSeen(String idsJson){
+        if(!"jaanu".equals(mode())||idsJson==null||idsJson.isEmpty())return;
+        try{
+            JSONArray arr=new JSONArray(idsJson);
+            java.util.ArrayList<String> ids=new java.util.ArrayList<>();
+            for(int i=0;i<arr.length();i++){
+                String id=arr.optString(i,"").trim();
+                if(!id.isEmpty())ids.add(id);
+            }
+            if(!ids.isEmpty())queueMacReceipt(this,ids,"seen");
+        }catch(Exception ignored){}
     }
     @JavascriptInterface public String replyStatus(){return prefs.getString("replyStatus","");}
     @JavascriptInterface public String replyLastId(){return prefs.getString("replyLastId","");}

@@ -26,6 +26,7 @@ ELITE_URL = "http://127.0.0.1:17831/data"
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 LOCK = threading.Lock()
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
+UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 def empty():
@@ -120,7 +121,11 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/reply":
             with LOCK:
                 data = read_data()
-                return self.send_json({"replies": data.get("replies", [data["reply"]] if data.get("reply") else [])})
+                return self.send_json({
+                    "replies": data.get("replies", [data["reply"]] if data.get("reply") else []),
+                    "macReplies": data.get("macReplies", []),
+                    "macReplyReceipts": data.get("macReplyReceipts", []),
+                })
         if self.path.startswith("/api/data"):
             with LOCK:
                 return self.send_json(read_data())
@@ -245,6 +250,51 @@ class Handler(SimpleHTTPRequestHandler):
                     data["macReplies"] = (existing_replies + [message])[-50:]
                     data["macReplyIds"] = (mac_ids + [msg_id])[-200:]
                     data["vaduTypingUntil"] = 0
+                    write_data(data)
+            return self.send_json({"ok": True})
+        if self.path == "/api/mac-reply-receipt":
+            if not isinstance(body, dict):
+                return self.send_json({"error": "invalid receipt"}, 400)
+            state = body.get("state")
+            if "ids" in body:
+                raw_ids = body.get("ids")
+            elif "id" in body:
+                raw_ids = [body.get("id")]
+            else:
+                raw_ids = None
+            if (state not in ("delivered", "seen")
+                    or not isinstance(raw_ids, list)
+                    or not (1 <= len(raw_ids) <= 50)
+                    or not all(isinstance(x, str) and UUID4_RE.fullmatch(x) for x in raw_ids)):
+                return self.send_json({"error": "invalid receipt"}, 400)
+            with LOCK:
+                data = read_data()
+                known_ids = set(data.get("macReplyIds", [])) | {
+                    m.get("id") for m in data.get("macReplies", [])
+                    if isinstance(m, dict) and isinstance(m.get("id"), str)
+                }
+                matched_ids = []
+                seen_ids = set()
+                for cid in raw_ids:
+                    if cid in known_ids and cid not in seen_ids:
+                        seen_ids.add(cid)
+                        matched_ids.append(cid)
+                now = int(time.time() * 1000)
+                receipts = data.setdefault("macReplyReceipts", [])
+                by_id = {x.get("id"): x for x in receipts if isinstance(x, dict) and isinstance(x.get("id"), str)}
+                changed = False
+                for cid in matched_ids:
+                    existing = by_id.get(cid)
+                    if existing is None:
+                        entry = {"id": cid, "status": state, "at": now}
+                        receipts.append(entry)
+                        by_id[cid] = entry
+                        changed = True
+                    elif state == "seen" and existing.get("status") != "seen":
+                        existing.update(status="seen", at=now)
+                        changed = True
+                if changed:
+                    data["macReplyReceipts"] = receipts[-200:]
                     write_data(data)
             return self.send_json({"ok": True})
         if self.path == "/api/eta":

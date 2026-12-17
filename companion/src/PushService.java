@@ -36,12 +36,41 @@ public class PushService extends FirebaseMessagingService {
     String type=message.getData().get("type");if(!"message".equals(type)&&!"update".equals(type))return;
     android.content.SharedPreferences prefs=getSharedPreferences("live",0);
     if("message".equals(type) && (!"jaanu".equals(prefs.getString("mode","jaanu")) || !prefs.getBoolean("partnerMessages",true)))return;
-    NotificationManager nm=getSystemService(NotificationManager.class);String channel="push_alerts_v1";nm.createNotificationChannel(new NotificationChannel(channel,"Messages and updates",NotificationManager.IMPORTANCE_HIGH));
-    if(nm.areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||checkSelfPermission("android.permission.POST_NOTIFICATIONS")==PackageManager.PERMISSION_GRANTED)){
-      Intent intent=new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);if("update".equals(type))intent.putExtra("update",true);
-      PendingIntent open=PendingIntent.getActivity(this,89,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-      nm.notify(89,new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark).setContentTitle("update".equals(type)?"Cadence update available":"New Cadence message").setContentText("Tap to open Cadence.").setContentIntent(open).setAutoCancel(true).build());
+    NotificationManager nm=getSystemService(NotificationManager.class);if(nm==null)return;
+    boolean handledDirect=false;
+    JSONObject fetched=null;
+    if("message".equals(type)){
+      String code=prefs.getString("code","");
+      if(!code.isEmpty()){
+        try{
+          fetched=Monitor.fetchSnapshot(code);
+          prefs.edit().putString("data",fetched.toString()).apply();
+          Monitor.syncReplyReceipts(prefs,fetched);
+          int notified=Monitor.receiveMacReplies(this,prefs,nm,fetched);
+          handledDirect=notified>0 || Monitor.hasRecentMacReply(fetched,5*60*1000L);
+          Widget.refresh(this);
+        }catch(Exception e){Log.w("CadencePush","Direct snapshot fetch failed",e);}
+      }
     }
-    if("message".equals(type) && prefs.getBoolean("run",false))try{startForegroundService(new Intent(this,Monitor.class).setAction("app.cadence.partner.PUSH_REFRESH"));}catch(RuntimeException e){Log.w("CadencePush","Unable to refresh",e);}
+    if(!handledDirect){
+      String channel="push_alerts_v1";nm.createNotificationChannel(new NotificationChannel(channel,"Messages and updates",NotificationManager.IMPORTANCE_HIGH));
+      if(nm.areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||checkSelfPermission("android.permission.POST_NOTIFICATIONS")==PackageManager.PERMISSION_GRANTED)){
+        boolean isUpdate="update".equals(type);int id=isUpdate?90:89;
+        Intent intent=new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);if(isUpdate)intent.putExtra("update",true);
+        PendingIntent open=PendingIntent.getActivity(this,id,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
+        nm.notify(id,new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark).setContentTitle(isUpdate?"Cadence update available":"New Cadence message").setContentText("Tap to open Cadence.").setContentIntent(open).setAutoCancel(true).build());
+      }
+    }
+    if("message".equals(type) && prefs.getBoolean("run",false)){
+      long nowMs=System.currentTimeMillis();
+      JSONObject scheduleData=fetched!=null?fetched:Monitor.readSavedData(prefs);
+      boolean inShift=ShiftSchedule.fromData(scheduleData,nowMs).inShift;
+      if(Monitor.running || inShift){
+        try{startForegroundService(new Intent(this,Monitor.class).setAction("app.cadence.partner.PUSH_REFRESH"));}
+        catch(RuntimeException e){Log.w("CadencePush","Unable to refresh",e);Monitor.refreshOnce(this);}
+      }else if(fetched==null){
+        Monitor.refreshOnce(this);
+      }
+    }
   }
 }

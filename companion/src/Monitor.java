@@ -359,10 +359,26 @@ public class Monitor extends Service {
         }
     }
 
-    static void receiveMacReplies(Context context, SharedPreferences prefs, NotificationManager manager, JSONObject d) {
-        if (!"jaanu".equals(prefs.getString("mode", "jaanu"))) return;
-        org.json.JSONArray messages = d.optJSONArray("macReplies");
-        if (messages == null) return;
+    static boolean hasRecentMacReply(JSONObject d, long maxAgeMs) {
+        org.json.JSONArray messages = d == null ? null : d.optJSONArray("macReplies");
+        if (messages == null) return false;
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject item = messages.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("id", "").trim(), text = item.optString("text", "").trim();
+            long at = item.optLong("at");
+            if (!id.isEmpty() && !text.isEmpty() && at > 0 && at <= now + 300000 && now - at < maxAgeMs) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static synchronized int receiveMacReplies(Context context, SharedPreferences prefs, NotificationManager manager, JSONObject d) {
+        if (!"jaanu".equals(prefs.getString("mode", "jaanu"))) return 0;
+        org.json.JSONArray messages = d == null ? null : d.optJSONArray("macReplies");
+        if (messages == null) return 0;
         java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
         try {
             org.json.JSONArray saved = new org.json.JSONArray(prefs.getString("seenMacReplies", "[]"));
@@ -372,13 +388,22 @@ public class Monitor extends Service {
         String messageChannel = Sounds.etaChannel(context);
         boolean canNotify = canNotify(context, manager, messageChannel);
         long now = System.currentTimeMillis();
+        int notified = 0;
+        boolean anyRecent = false;
+        boolean seenChanged = false;
+        java.util.ArrayList<String> deliveredIds = new java.util.ArrayList<>();
         for (int i = 0; i < messages.length(); i++) {
             JSONObject item = messages.optJSONObject(i);
             if (item == null) continue;
-            String id = item.optString("id", ""), text = item.optString("text", "").trim();
+            String id = item.optString("id", "").trim(), text = item.optString("text", "").trim();
             long at = item.optLong("at");
-            if (id.isEmpty() || text.isEmpty() || seen.contains(id)) continue;
+            if (id.isEmpty() || text.isEmpty()) continue;
             boolean recent = at > 0 && at <= now + 300000 && now - at < 24 * 60 * 60 * 1000L;
+            if (recent) {
+                anyRecent = true;
+                deliveredIds.add(id);
+            }
+            if (seen.contains(id)) continue;
             if (enabled && recent && !canNotify) continue;
             if (enabled && recent) {
                 try {
@@ -387,15 +412,20 @@ public class Monitor extends Service {
                         .setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.getResources(), avatarPoseResource(context, item.optString("avatar", "booth_heart"))))
                         .setAutoCancel(true);
                     manager.notify(10000 + (id.hashCode() & 0x3fffffff), b.build());
+                    notified++;
                 } catch (RuntimeException e) {
                     android.util.Log.e("Cadence", "Unable to show partner message", e);
                     continue;
                 }
             }
             seen.add(id);
+            seenChanged = true;
             while (seen.size() > 200) seen.remove(seen.iterator().next());
         }
-        prefs.edit().putString("seenMacReplies", new org.json.JSONArray(seen).toString()).apply();
+        if (anyRecent) manager.cancel(89);
+        if (seenChanged) prefs.edit().putString("seenMacReplies", new org.json.JSONArray(seen).toString()).apply();
+        if (!deliveredIds.isEmpty()) Main.queueMacReceipt(context, deliveredIds, "delivered");
+        return notified;
     }
 
     void update(JSONObject d, JSONObject old) {

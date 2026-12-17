@@ -1,13 +1,21 @@
 const soundThumb=name=>name==='Well well well'?'<img class="sound-thumb" src="well-well-cat.png" alt="">':name==='Mmm yapaapaa'?'<img class="sound-thumb" src="yapaapaa-cat.png" alt="">':name==='Uiiiaauuuiaaii'?'<img class="sound-thumb" src="uii-cat.png" alt="">':name==='Muhehehe'?'<img class="sound-thumb" src="muhehe-cat.png" alt="">':'';
 const themeColors={rainbow:['#ffadad','#ffd6a5','#fdffb6','#caffbf','#9bf6ff','#a0c4ff','#bdb2ff','#ffc6ff','#fffffc'],dreams:['#ff99c8','#fcf6bd','#d0f4de','#a9def9','#e4c1f9'],lavender:['#fdc5f5','#f7aef8','#b388eb','#8093f1','#72ddf7'],cucumber:['#f4ffbf','#eaffbf','#dfffbf','#bfffbf','#bfffdf','#bffff3','#bfffff','#bff3ff','#bfeaff'],spectrum:['#6ea8ff','#b49cff','#34c77b'],aurora:['#c98bff','#5fd4f0','#b5ef4a'],ember:['#ff8a3d','#ff5f57','#3ddc84'],lagoon:['#2dd4bf','#60a5fa','#a3e635']};
 const themeStripe=key=>'linear-gradient(90deg,'+themeColors[key].map((color,i,all)=>color+' '+(100*i/all.length)+'% '+(100*(i+1)/all.length)+'%').join(',')+')';
-let replyText='',replyOpen=false,replyCategory='love',replyAvatar='booth_heart',avatarOpen=false;
+let replyText='',replyOpen=false,replyCategory='love',replyAvatar='booth_heart',avatarOpen=false,ideasOpen=false;
+const sentSeenMacNotes=new Set();
+function markNotesSeen(ids){
+  if(typeof Phone.markMacRepliesSeen!=='function')return;
+  const fresh=ids.filter(id=>id&&!sentSeenMacNotes.has(id));
+  if(!fresh.length)return;
+  fresh.forEach(id=>sentSeenMacNotes.add(id));
+  Phone.markMacRepliesSeen(JSON.stringify(fresh));
+}
 const avatarPoses=['corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'];
 const poseLabel=p=>p.replace('booth_','').replace('_',' ');
 function vaduAvatarPath(p){const pose=avatarPoses.includes(p)?p:'booth_heart';return 'avatars/vadu_'+pose+(pose.startsWith('booth_')?'.png':'.svg')}
 function avatarPath(p){return 'avatars/jaanu_'+p+(p.startsWith('booth_')?'.png':'.svg')}
 function dismissedNotes(){try{return JSON.parse(localStorage.getItem('dismissedMacNotes')||'[]')}catch(e){return []}}
-function dismissMacNote(id){try{localStorage.setItem('dismissedMacNotes',JSON.stringify([...new Set([...dismissedNotes(),id])].slice(-200)))}catch(e){}draw()}
+function dismissMacNote(id){markNotesSeen([id]);try{localStorage.setItem('dismissedMacNotes',JSON.stringify([...new Set([...dismissedNotes(),id])].slice(-200)))}catch(e){}draw()}
 const replyPresets=['Vadu, waiting for you 🥺','Vadu darling, come back soon 💕','Majha baal, I miss you 🫶','Bacchu, take your time ❤️','Bhondu, you owe me cuddles 😤💕','Golya, I’m thinking of you 🥰','Motu, come to me when you’re free 🤍','I miss you so much, Vadu 🥺❤️','Missing you extra today, bacchu 🫂','Can’t wait to see you, majha baal 💕','Don’t talk to me right now.','Fine, do your work, laters.','I’m a little upset. Let’s talk later.'];
 let selectedLeaveType='paid_leave';
 const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
@@ -129,19 +137,17 @@ function draw(){
     }
     if(Phone.mode()==='jaanu' && Array.isArray(d.macReplies) && d.macReplies.length){
       const dismissed=dismissedNotes();const notes=d.macReplies.filter(item=>item && typeof item.id==='string' && typeof item.text==='string' && item.text.trim() && Number(item.at)>0 && now-Number(item.at)<12*3600000 && Number(item.at)<=now+300000 && !dismissed.includes(item.id)).slice(-5);
-      if(notes.length){html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissNoteAnimated(this,this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
+      if(notes.length){if(!document.hidden)markNotesSeen(notes.map(n=>n.id));html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at)+' IST':''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissNoteAnimated(this,this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
     }
-    let replyComposerStatus=Phone.replyStatus();
     if(Phone.mode()==='jaanu'){
-      const lastId=Phone.replyLastId(), rawStatus=replyComposerStatus, receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
+      const lastId=Phone.replyLastId(), rawStatus=Phone.replyStatus(), receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
       const isPendingOrError=rawStatus==='Sending…'||rawStatus.startsWith('Waiting for connection')||rawStatus.startsWith('Could not')||rawStatus.startsWith('Enter up to')||rawStatus==='Check pairing code';
       const receipt=lastId&&!isPendingOrError?receipts.find(r=>r&&r.id===lastId):null;
       const state=(receipt?.status==='seen'||rawStatus.startsWith('Seen'))?'Seen':(receipt?.status==='delivered'||rawStatus.startsWith('Delivered'))?'Delivered':rawStatus.startsWith('Sent')?'Sent':'';
-      replyComposerStatus=state==='Seen'?'Seen by Vadu':state==='Delivered'?'Delivered to Vadu’s Mac':rawStatus;
+      const replyComposerStatus=state==='Seen'?'Seen by Vadu':state==='Delivered'?'Delivered to Vadu’s Mac':rawStatus;
       const typing=Number(d.vaduTypingUntil)>now;
-      if(state||typing)html+=`<div class="reply-presence" role="status">${state?`<span>${safe(state)}</span>`:''}${typing?'<span>Vadu is typing…</span>':''}</div>`;
+      html+=`<section class="reply-box"><div class="reply-heading"><div><h2>A note for Vadu 💌</h2><small>A little something, whenever you like.</small></div><button type="button" class="reply-open" aria-expanded="${replyOpen}" onclick="toggleReplyComposer()">${replyOpen?'Done':'Write'}</button></div>${(replyComposerStatus||typing)?`<div class="reply-presence" role="status">${replyComposerStatus?`<span class="reply-status">${safe(replyComposerStatus)}</span>`:''}${typing?'<span class="reply-typing">Vadu is typing…</span>':''}</div>`:''}${replyOpen?`<div class="reply-composer"><div class="reply-input"><textarea id="reply-text" aria-label="Message for Vadu" maxlength="320" rows="2" placeholder="Write to Vadu…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.max(78,this.scrollHeight)+'px';document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'">${safe(replyText)}</textarea><small id="reply-count">${Array.from(replyText).length}/160</small></div><div class="reply-toolbar"><button type="button" class="avatar-current" aria-expanded="${avatarOpen}" aria-label="Choose avatar (${safe(poseLabel(replyAvatar))})" onclick="toggleAvatarPicker()"><img src="${avatarPath(replyAvatar)}" alt=""><small>${safe(poseLabel(replyAvatar))}</small></button><button type="button" class="reply-ideas-toggle" aria-expanded="${ideasOpen}" onclick="toggleReplyIdeas()">Ideas</button><button type="button" class="btn steel reply-send" onclick="sendReply(this)">Send <span aria-hidden="true">♡</span></button></div>${avatarOpen?`<div class="avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}${ideasOpen?`<div class="reply-ideas"><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div></div>`:''}</div>`:''}</section>`;
     }
-    if(Phone.mode()==='jaanu')html+=`<section class="reply-box"><div class="reply-heading"><div><h2>A note for Vadu 💌</h2><small>A little something, whenever you like.</small></div><button type="button" class="reply-open" aria-expanded="${replyOpen}" onclick="toggleReplyComposer()">${replyOpen?'Done':'Write'}</button></div>${replyOpen?`<div class="reply-composer"><label for="reply-text">Your message</label><div class="reply-input"><textarea id="reply-text" maxlength="320" rows="2" placeholder="Write to Vadu…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.max(104,this.scrollHeight)+'px';document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'">${safe(replyText)}</textarea><small id="reply-count">${Array.from(replyText).length}/160</small></div><div class="avatar-picker-head"><span>Your avatar</span><button type="button" onclick="toggleAvatarPicker()">${avatarOpen?'Done':'Choose'}</button></div><div class="avatar-current"><img src="${avatarPath(replyAvatar)}" alt=""><small>${safe(poseLabel(replyAvatar))}</small></div>${avatarOpen?`<div class="avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}<div class="reply-ideas-heading">Need a little inspiration? <small>Tap to use</small></div><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div><button class="btn steel reply-send" onclick="sendReply(this)">Send to Vadu <span aria-hidden="true">♡</span></button><small class="reply-status" role="status">${safe(replyComposerStatus)}</small></div>`:''}</section>`;
     html+=timeline('Timeline · IST',rows(today));
   }else if(tab===1){
     html=heading('History','Calls by shift · All times IST');
@@ -335,6 +341,10 @@ function toggleAvatarPicker(){
   if(avatarOpen){animatePanelClose('.avatar-picker',()=>{avatarOpen=false;draw();});return;}
   avatarOpen=true;draw();animatePanelOpen('.avatar-picker');
 }
+function toggleReplyIdeas(){
+  if(ideasOpen){animatePanelClose('.reply-ideas',()=>{ideasOpen=false;draw();});return;}
+  ideasOpen=true;draw();animatePanelOpen('.reply-ideas');
+}
 function selectAvatarPose(pose){
   if(replyAvatar===pose)return;
   replyAvatar=pose;draw();
@@ -421,7 +431,7 @@ function select(i,instant){
 }
 tabs.forEach((b,i)=>b.onclick=()=>select(i));
 document.querySelector('.mark').onclick=()=>select(0);
-select(0);setInterval(draw,1000);setTimeout(maybeTour,500);
+select(0);setInterval(draw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();});setTimeout(maybeTour,500);
 
 function chooseLeaveType(type){
   selectedLeaveType=type;
@@ -436,7 +446,7 @@ function chooseLeaveType(type){
 function pickReply(i){
   replyText=replyPresets[i];
   const t=document.querySelector('#reply-text');
-  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.max(104,t.scrollHeight)+'px';}
+  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.max(78,t.scrollHeight)+'px';}
   const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';
   if(!reduced.matches)document.querySelector('.reply-input')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
 }

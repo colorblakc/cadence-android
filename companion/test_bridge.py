@@ -264,6 +264,52 @@ class CompanionTests(unittest.TestCase):
                 self.assertEqual(snap2['macReplies'][-1]['id'], mac_id)
                 self.assertEqual(snap2['macReplies'][-1]['avatar'], 'booth_soft')
 
+    def test_mac_reply_receipt_monotonic_filter_and_get_reply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            data_file = data_dir / 'rt-data.json'
+            with patch.object(server, 'DATA_DIR', str(data_dir)), \
+                 patch.object(server, 'DATA_FILE', str(data_file)):
+                id1 = str(uuid.uuid4())
+                id2 = str(uuid.uuid4())
+                unknown_id = str(uuid.uuid4())
+                self.assertEqual(self.dispatch_http('POST', '/api/mac-reply', {'id': id1, 'text': 'One', 'avatar': 'booth_heart'})[0], 200)
+                self.assertEqual(self.dispatch_http('POST', '/api/mac-reply', {'id': id2, 'text': 'Two', 'avatar': 'booth_soft'})[0], 200)
+
+                # Reject malformed payloads
+                for bad in (
+                    {'state': 'typing', 'ids': [id1]},
+                    {'state': 'delivered', 'ids': []},
+                    {'state': 'delivered', 'ids': [str(uuid.uuid4()) for _ in range(51)]},
+                    {'state': 'delivered', 'ids': ['not-a-uuid']},
+                    {'state': 'seen', 'id': '1234'},
+                    'not-a-dict',
+                ):
+                    status, _ = self.dispatch_http('POST', '/api/mac-reply-receipt', bad)
+                    self.assertEqual(status, 400)
+
+                # Delivered updates known IDs and ignores unknown IDs
+                status, resp = self.dispatch_http('POST', '/api/mac-reply-receipt', {'state': 'delivered', 'ids': [id1, unknown_id]})
+                self.assertEqual(status, 200)
+                self.assertTrue(resp['ok'])
+
+                # Seen updates id1 (delivered -> seen) and accepts single id for id2
+                status, _ = self.dispatch_http('POST', '/api/mac-reply-receipt', {'state': 'seen', 'ids': [id1]})
+                self.assertEqual(status, 200)
+                status, _ = self.dispatch_http('POST', '/api/mac-reply-receipt', {'state': 'delivered', 'id': id2})
+                self.assertEqual(status, 200)
+
+                # Delivered must never downgrade seen -> delivered
+                status, _ = self.dispatch_http('POST', '/api/mac-reply-receipt', {'state': 'delivered', 'ids': [id1]})
+                self.assertEqual(status, 200)
+
+                status, fetched = self.dispatch_http('GET', '/api/reply')
+                self.assertEqual(status, 200)
+                self.assertIn('replies', fetched)
+                self.assertEqual([m['id'] for m in fetched['macReplies']], [id1, id2])
+                receipts = {r['id']: r['status'] for r in fetched['macReplyReceipts']}
+                self.assertEqual(receipts, {id1: 'seen', id2: 'delivered'})
+
 
 if __name__ == '__main__':
     unittest.main()

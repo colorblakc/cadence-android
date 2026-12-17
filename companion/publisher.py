@@ -111,6 +111,43 @@ def apply_leave(command):
         return result
 
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
+UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
+def _is_uuid4(value):
+    return isinstance(value, str) and bool(UUID4_RE.fullmatch(value))
+
+
+def apply_mac_receipt(receipt):
+    if not isinstance(receipt, dict) or receipt.get("type") != "mac_receipt":
+        raise ValueError("Invalid mac receipt")
+    state = receipt.get("state")
+    ids = receipt.get("ids")
+    at = receipt.get("at")
+    if state not in ("delivered", "seen"):
+        raise ValueError("Invalid mac receipt state")
+    if not isinstance(ids, list) or not (1 <= len(ids) <= 50) or not all(_is_uuid4(cid) for cid in ids):
+        raise ValueError("Invalid mac receipt ids")
+    if not isinstance(at, int) or isinstance(at, bool) or at <= 0:
+        raise ValueError("Invalid mac receipt timestamp")
+    payload = {"state": state, "ids": ids, "at": at}
+    req = urllib.request.Request(
+        "http://127.0.0.1:17832/api/mac-reply-receipt",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json", "X-RT": "1"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as response:
+        if response.status not in (200, 201, 204):
+            raise ValueError("Mac receipt rejected")
+
+
+def handle_reply_entry(entry, code):
+    payload = unseal(json.dumps(entry["body"]), code)
+    if isinstance(payload, dict) and payload.get("type") == "mac_receipt":
+        apply_mac_receipt(payload)
+    else:
+        apply_reply(payload)
 
 def apply_reply(reply):
     if not isinstance(reply, dict) or not isinstance(reply.get("text"), str) or not reply["text"].strip() or len(reply["text"]) > 160:
@@ -174,7 +211,7 @@ def main():
                 worker_id=entry.get("id")
                 if not isinstance(worker_id,int) or worker_id<=0: continue
                 try:
-                    apply_reply(unseal(json.dumps(entry["body"]),settings["code"]))
+                    handle_reply_entry(entry, settings["code"])
                 except (ValueError, KeyError, TypeError, InvalidTag):
                     pass
                 request(settings,"DELETE","/replies?id="+str(worker_id))
