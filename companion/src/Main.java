@@ -134,18 +134,6 @@ public class Main extends Activity {
         if(trimmed.length()>60)trimmed=trimmed.substring(0,60);
         prefs.edit().putString("message",trimmed.isEmpty()?"Vadu is free now":trimmed).apply();
     }
-    @JavascriptInterface public void editRotation(){
-        runOnUiThread(()->{
-            EditText field=new EditText(this);
-            field.setSingleLine(false);
-            field.setMinLines(3);
-            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            field.setText(prefs.getString("rotationMessages","Vadu is free now ❤️\nA little time together ❤️\nWork is done, say hello ❤️"));
-            new AlertDialog.Builder(this).setTitle("Finished-call messages").setMessage("One message per line")
-                .setView(field).setNegativeButton("Cancel",null)
-                .setPositiveButton("Save",(dialog,id)->rotationMessages(field.getText().toString())).show();
-        });
-    }
     @JavascriptInterface public void rotationMessages(String value){
         StringBuilder clean=new StringBuilder();
         for(String line:value.split("\\n")){
