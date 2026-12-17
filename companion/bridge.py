@@ -21,7 +21,11 @@ def leave(ledger, today):
     months = (int(today[:4]) - year)*12 + int(today[5:7]) - int(start[5:7]) + 1
     used = sum(cycle <= day <= today and entry.get('type') == 'paid_leave'
                for day, entry in ledger.get('days', {}).items())
-    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle)
+    by_month = {}
+    for day, entry in ledger.get('days', {}).items():
+        if cycle <= day <= today and entry.get('type') == 'paid_leave':
+            by_month[day[:7]] = by_month.get(day[:7], 0) + 1
+    return dict(accrued=min(12, months)*annual/12, used=used, annual=annual, cycle=cycle, monthly=by_month, today=today)
 
 
 def snapshot(data, now):

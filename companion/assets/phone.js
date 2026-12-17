@@ -87,6 +87,16 @@ function draw(){
     html=heading('Leaves','Paid leave · Current cycle');
     if(l)html+=card('work','Available',n(l.accrued-l.used)+'<small>days</small>','Cycle started '+l.cycle)+card('tat','Accrued',n(l.accrued)+'<small>of '+l.annual+'</small>','Includes this month')+`<section><div class="row">Paid days used <b>${l.used}</b></div><div class="row">Monthly credit <b>${n(l.annual/12)}</b></div></section>`;
     else html+='<section>Leave balance unavailable</section>';
+    if(l && l.today && l.monthly){
+      let y=+l.cycle.slice(0,4), m=+l.cycle.slice(5,7)-1, last=l.today.slice(0,7), entries='';
+      while(true){
+        let k=y+'-'+String(m+1).padStart(2,'0'); if(k>last)break;
+        const count=l.monthly[k]||0, label=new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(Date.UTC(y,m,1)));
+        entries=`<div class="row"><span>${label}</span><b>${count?count+' paid day'+(count===1?'':'s'):'No paid leave'}</b></div>`+entries;
+        if(++m===12){m=0;y++;}
+      }
+      html+='<section><h2>Paid leave by month</h2>'+entries+'</section>';
+    }
   }else{
     html=heading('Alerts','Choose when to get notified')+'<section>'+
       [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.']].map(([key,title,note])=>
