@@ -1,8 +1,9 @@
 name: Publish signed Cadence APK
 on:
+  workflow_dispatch:
   push:
     branches: [main]
-    paths: [companion/Cadence.apk]
+    paths: [companion/Cadence.apk, .github/workflows/android.yml]
 
 permissions:
   contents: write
@@ -15,7 +16,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Verify signer and read Android version
@@ -23,13 +24,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
           apk=companion/Cadence.apk
           test -f "$apk" && test ! -L "$apk" || exit 1
           certs="$("$tools/apksigner" verify --print-certs "$apk")"
+          echo "$certs"
           signer="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([a-f0-9]+)$/\1/p' <<< "$certs")"
           test "$signer" = "8c840e8a29a2bdff41458a9b8dd9083bd788d0dcb8a61cbe330996d1d474fdce"
-          info="$("$tools/aapt" dump badging "$apk")"
+          info="$("$tools/aapt2" dump badging "$apk")"
+          echo "$info"
           code="$(sed -nE "s/^package: name='app[.]cadence[.]partner' versionCode='([0-9]+)'.*/\1/p" <<< "$info")"
           [[ "$code" =~ ^[1-9][0-9]{0,8}$ ]]
           echo "code=$code" >> "$GITHUB_OUTPUT"
