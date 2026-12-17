@@ -167,6 +167,7 @@ function draw(){
     const fragment=document.createElement('div');fragment.innerHTML=html;
     const groups={};fragment.querySelectorAll('.group-title').forEach(title=>{groups[title.textContent]=title.nextElementSibling.outerHTML;});
     const notice=fragment.querySelector('.notice')?.outerHTML||'';
+    groups.APP=(groups.APP||'').replace('</section>','<button class="setting-row" onclick="startTour()"><span>Show app tour<small>Explore your Cadence features</small></span><b>›</b></button></section>');
     const nav=[['YOUR MODE','Mode','◉','#a98ad4'],['CONNECTION','Connection & notifications','⌁','#70a4e8'],['NOTIFICATIONS','Notifications','●','#ec8eaa'],...(jaanu?[['PERSONAL TOUCHES','Personal touches','♥','#df9ab7']]:[]),['APPEARANCE','Appearance','◐','#bea6e8'],['APP','About & updates','↻','#93b5ac']];
     const icons={
       'YOUR MODE':'<circle cx="12" cy="8" r="3.2"/><path d="M5 20c.5-4 3-6 7-6s6.5 2 7 6"/>',
@@ -218,7 +219,7 @@ document.addEventListener('click',event=>{
 });
 function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
-function changeMode(mode){Phone.setMode(mode);draw();}
+function changeMode(mode){Phone.setMode(mode);draw();maybeTour();}
 function changePastel(name){Phone.setJaanuClassic('');Phone.applyJaanuTheme(name);draw();}
 function changeClassic(name){Phone.setJaanuClassic(name);Phone.setGradients(true);draw();}
 function saveQuiet(enabled){Phone.quiet(enabled,document.querySelector('#quiet-start').value,document.querySelector('#quiet-end').value);draw();}
@@ -237,9 +238,39 @@ function select(i){
 }
 tabs.forEach((b,i)=>b.onclick=()=>select(i));
 document.querySelector('.mark').onclick=()=>select(0);
-select(0);setInterval(draw,1000);
+select(0);setInterval(draw,1000);setTimeout(maybeTour,500);
 
 function chooseLeaveType(type){selectedLeaveType=type;const picker=document.querySelector('.leave-picker');if(picker)picker.open=false;draw();}
 
 function pickReply(i){replyText=replyPresets[i];const t=document.querySelector('#reply-text');if(t)t.value=replyText;const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';}
 function sendReply(){const t=document.querySelector('#reply-text');if(t)replyText=t.value;Phone.sendReply(replyText);draw();}
+
+const tourSteps={
+ jaanu:[
+  [0,'Welcome, Jaanu 💜','See when Vadu is working, free, or expected to start his next call. All times are in IST.'],
+  [0,'Live timers','The stopwatch shows how long Vadu has been on a call or idle. When the stream ends, the estimate shows remaining work.'],
+  [0,'A note for Vadu','Write a message whenever you like, choose an idea, and send emojis. Replies from Vadu appear on Overview.'],
+  [0,'Timeline','Tap a segment to explore the calls and free time in this shift.'],
+  [1,'History','See earlier calls and how long they lasted.'],
+  [2,'Leaves','Explore Vadu’s leave balance, cycle and recorded leave.'],
+  [3,'Alerts & connection','Check notification and battery settings, choose which alerts to receive, and listen to or select a sound.'],
+  [3,'Make it yours','Choose a pastel or Cadence theme, change gradients and add a widget from your phone’s home screen. Find this tour again in About & updates.']
+ ],
+ vadu:[
+  [0,'Welcome, Vadu','Overview shows your live call or idle timer, next call and timeline in IST.'],
+  [0,'Calls and timeline','See call names and tap timeline segments to inspect your shift.'],
+  [1,'History','Review previous calls and their durations.'],
+  [2,'Leaves','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
+  [3,'Your alerts','Choose Vadu mode for PC call alerts and check connection, notification and battery settings.'],
+  [3,'Themes and widgets','Choose your Cadence theme and add a widget from your phone’s home screen. Open About & updates to replay this tour.'],
+  [0,'Notes from Jaanu 💌','Her notes arrive in your Mac HUD as a thought bubble. Reply there with text and emoji.']
+ ]
+};
+let tourIndex=0,tourMode='';
+function maybeTour(){try{if(!localStorage.getItem('cadence-tour-v1-'+Phone.mode()))startTour()}catch(e){}}
+function startTour(){tourMode=Phone.mode();tourIndex=0;renderTour()}
+function closeTour(){try{localStorage.setItem('cadence-tour-v1-'+tourMode,'done')}catch(e){}document.querySelector('#cadence-tour')?.remove()}
+function renderTour(){
+ const steps=tourSteps[tourMode],step=steps[tourIndex];select(step[0]);document.querySelector('#cadence-tour')?.remove();
+ const el=document.createElement('div');el.id='cadence-tour';el.className='tour-overlay';el.innerHTML=`<div class="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title"><div class="tour-meta">${tourIndex+1} / ${steps.length}<button aria-label="Close tour" onclick="closeTour()">×</button></div><h2 id="tour-title">${safe(step[1])}</h2><p>${safe(step[2])}</p><div class="tour-actions"><button onclick="closeTour()">Skip</button>${tourIndex?'<button onclick="tourIndex--;renderTour()">Back</button>':''}<button class="tour-next" onclick="${tourIndex===steps.length-1?'closeTour()':'tourIndex++;renderTour()'}">${tourIndex===steps.length-1?'Done':'Next'}</button></div></div>`;document.body.appendChild(el);
+}

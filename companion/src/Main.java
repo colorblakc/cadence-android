@@ -55,6 +55,7 @@ public class Main extends Activity {
             viewport.setFitsSystemWindows(true);
         }
         page.getSettings().setJavaScriptEnabled(true);
+        page.getSettings().setDomStorageEnabled(true);
         page.getSettings().setBlockNetworkLoads(true);
         page.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
