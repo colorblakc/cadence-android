@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-theme="spectrum">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Cadence</title>
+<link rel="stylesheet" href="styles.css?v=mcol1">
+</head>
+<body>
+<div class="frame">
+  <header class="top">
+    <a class="mark" href="#overview" aria-label="Cadence home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 4h6v24H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" fill="url(#mk1)"/><path d="M15 4h2a12 12 0 0 1 0 24h-2Z" fill="url(#mk2)"/><defs><linearGradient id="mk1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--acc-hi)"/><stop offset="1" style="stop-color:var(--acc-deep)"/></linearGradient><linearGradient id="mk2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--acc-hi)"/><stop offset="1" style="stop-color:var(--acc)"/></linearGradient></defs></svg>
+    </a>
+<nav class="tabs"><button>Overview</button><button>History</button><button>Leaves</button><button aria-label="Notifications"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7"><path d="M5 16q2-2 2-7a5 5 0 0 1 10 0q0 5 2 7v1H5zM10 20q2 2 4 0"/></svg></button></nav>
+</header>
+<main></main>
+</div>
+<style>
+html body .frame{zoom:1;padding:14px 18px 36px;max-width:630px;margin:auto}
+.frame .top{gap:18px;height:48px;flex-wrap:nowrap}
+.frame .mark,.mark svg{width:28px;height:28px}
+.frame .tabs{display:flex;gap:0;justify-content:space-between;flex:1;overflow:visible}
+.frame .tabs button{font-size:clamp(13px,3.9vw,17px);padding:10px 0;display:flex;align-items:center;border-bottom:2px solid transparent}
+.tabs button[aria-selected=true]{border-color:var(--acc)}
+.frame .headline{padding:26px 0 20px;gap:10px;display:flex;justify-content:space-between}
+.frame .headline h1{font-size:44px}
+.frame .headline .sub{font-size:14px}
+.signal{color:var(--good);display:flex;align-items:center;gap:7px}
+.signal:before,.dot{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
+.frame .goals{gap:15px;padding:14px 0;margin-bottom:18px}
+.frame .goals .g-val{font-size:17px;margin:0}
+.frame .datechip{width:48px;height:52px;flex-shrink:0}
+.frame .datechip b{font-size:22px}
+section{margin-top:22px;background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:18px}
+section h2{font-size:20px;font-weight:400;margin:0 0 14px}
+.row,label{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:15px 0;border-top:1px solid var(--line);font-size:15px}
+.row:last-child,label:last-child{padding-bottom:0}
+.row b{font-weight:500;color:var(--acc-hi)}
+small{color:var(--muted);font-size:13px;display:block;margin-top:4px}
+.track{display:flex;gap:4px;height:26px;margin:18px 0}
+
+
+input{appearance:none;width:44px;height:26px;background:#343842;border-radius:20px;flex:none}
+input:checked{background:var(--acc)}
+input:before{content:"";display:block;margin:3px;width:20px;height:20px;border-radius:50%;background:white}
+input:checked:before{transform:translateX(18px)}
+.frame .btn{margin:14px 7px 0 0;padding:0 16px}
+*{scrollbar-width:none}
+::-webkit-scrollbar{display:none;width:0;height:0}
+html,body{overflow-x:hidden}
+.sound,.palette button,.link{border:0;background:none;padding:0;color:var(--acc-hi);min-height:44px}
+.sound{width:44px;background:var(--panel-2);border-radius:50%;display:grid;place-items:center}
+.palette{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.palette button{color:var(--text);font-size:13px;display:grid;justify-items:center;gap:9px}
+.palette i{display:block;width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--acc),var(--acc2),var(--acc3))}
+.palette [aria-pressed=true] i{outline:2px solid var(--acc);outline-offset:3px}
+</style>
+<link rel="stylesheet" href="polish.css">
+<script src="timeline.js"></script>
+<script src="phone.js"></script>
+</body></html>

@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Local server for the Cadence dashboard.
+
+Serves the dashboard on http://127.0.0.1:17832 and stores everything in
+data/rt-data.json next to this file. Only this machine can reach it.
+
+  python3 dashboard/server.py
+"""
+import json
+import os
+import sys
+import threading
+import time
+import urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+HOST, PORT = "127.0.0.1", 17832
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(ROOT, "data")
+DATA_FILE = os.path.join(DATA_DIR, "rt-data.json")
+SCRIPTS = ("cadence-hud.user.js", "tempo.user.js")
+ELITE_URL = "http://127.0.0.1:17831/data"
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+LOCK = threading.Lock()
+
+
+def empty():
+    return {
+        "version": 1,
+        "updatedAt": 0,
+        "history": [],
+        "live": None,
+        "ledger": {
+            "seasonConfig": {"start": "", "end": "", "next": "", "timeZone": "IST"},
+            "profile": {"contractStart": "", "annualPaidLeave": 12},
+            "days": {},
+            "shift": {"start": "18:30", "end": "04:00"},
+        },
+    }
+
+
+def read_data():
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        data = empty()
+    base = empty()
+    for k, v in base.items():
+        data.setdefault(k, v)
+    return data
+
+
+def write_data(data):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    data["updatedAt"] = int(time.time() * 1000)
+    tmp = DATA_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, DATA_FILE)
+
+
+def record_id(r):
+    return str(r.get("id") or f"{r.get('ws', '')}|{r.get('start', '')}")
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=ROOT, **kw)
+
+    def log_message(self, fmt, *args):
+        if "/api/" in (self.path or "") and not self.path.startswith("/api/data"):
+            sys.stderr.write("%s %s\n" % (self.command, self.path))
+
+    def end_headers(self):
+        if not (self.path or "").startswith("/api/"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
+    # --- guards -------------------------------------------------------
+    def host_ok(self):
+        return self.headers.get("Host", "") in ALLOWED_HOSTS
+
+    def write_ok(self):
+        # A custom header can't be sent cross-site without a CORS preflight,
+        # which this server never approves. The HUD sends it via
+        # GM_xmlhttpRequest; the dashboard sends it same-origin.
+        return self.host_ok() and self.headers.get("X-RT") == "1"
+
+    def send_json(self, obj, status=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n <= 0 or n > 20_000_000:
+            return None
+        try:
+            return json.loads(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+
+    # --- routes -------------------------------------------------------
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
+
+    def do_GET(self):
+        if not self.host_ok():
+            return self.send_json({"error": "bad host"}, 403)
+        if self.path.startswith("/api/data"):
+            with LOCK:
+                return self.send_json(read_data())
+        if self.path.startswith("/api/health"):
+            return self.send_json({"ok": True})
+        if self.path.startswith("/api/elite"):
+            try:
+                with urllib.request.urlopen(ELITE_URL, timeout=4) as r:
+                    return self.send_json(json.loads(r.read().decode("utf-8")))
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"error": f"Elite HUD ledger not reachable at {ELITE_URL} ({e.__class__.__name__})"}, 502)
+        if self.path.startswith("/data/"):
+            return self.send_json({"error": "not found"}, 404)
+        # Install / update links for the userscripts, straight from the project folder.
+        name = self.path.split("?")[0].lstrip("/")
+        if name in SCRIPTS:
+            body = open(os.path.join(os.path.dirname(ROOT), name), "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path in ("/", ""):
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def do_POST(self):
+        if not self.write_ok():
+            return self.send_json({"error": "forbidden"}, 403)
+        body = self.read_body()
+        if body is None:
+            return self.send_json({"error": "bad json"}, 400)
+        if self.path.startswith("/api/history"):
+            recs = body.get("records") if isinstance(body, dict) else None
+            if not isinstance(recs, list):
+                return self.send_json({"error": "records must be a list"}, 400)
+            with LOCK:
+                data = read_data()
+                seen = {record_id(r): i for i, r in enumerate(data["history"])}
+                added = 0
+                for r in recs:
+                    if not isinstance(r, dict) or not r.get("start"):
+                        continue
+                    rid = record_id(r)
+                    r["id"] = rid
+                    if rid in seen:
+                        data["history"][seen[rid]] = r
+                    else:
+                        seen[rid] = len(data["history"])
+                        data["history"].append(r)
+                        added += 1
+                data["history"].sort(key=lambda r: r.get("start", 0))
+                write_data(data)
+            return self.send_json({"ok": True, "added": added, "total": len(data["history"])})
+        if self.path.startswith("/api/live"):
+            with LOCK:
+                data = read_data()
+                data["live"] = body.get("live") if isinstance(body, dict) else None
+                now = int(time.time() * 1000)
+                state = body.get("presence") if isinstance(body, dict) else None
+                previous = data.get("presence") or {}
+                if now - data.get("hudSeen", 0) >= 45000 or not isinstance(state, dict):
+                    data.pop("activeSince", None)
+                    previous = {}
+                if isinstance(state, dict):
+                    if state.get("start"):
+                        data["activeSince"] = state["start"]
+                    elif state.get("portalIdle") and data.pop("activeSince", None):
+                        data["finished"] = now
+                    if not state.get("start"):
+                        state["idle"] = previous.get("idle") or now
+                    data["presence"] = state
+                else:
+                    data.pop("presence", None)
+                # The HUD pings every few seconds even between sets; remember when, so the
+                # dashboard can tell "running and idle" from "not running".
+                data["hudSeen"] = int(time.time() * 1000)
+                if data["live"]:
+                    data["live"]["at"] = int(time.time() * 1000)
+                write_data(data)
+            return self.send_json({"ok": True})
+        return self.send_json({"error": "not found"}, 404)
+
+    def do_PUT(self):
+        if not self.write_ok():
+            return self.send_json({"error": "forbidden"}, 403)
+        body = self.read_body()
+        if not self.path.startswith("/api/ledger") or not isinstance(body, dict):
+            return self.send_json({"error": "bad request"}, 400)
+        with LOCK:
+            data = read_data()
+            led = data["ledger"]
+            for key in ("seasonConfig", "profile", "days", "shift"):
+                if isinstance(body.get(key), dict):
+                    led[key] = body[key]
+            write_data(data)
+        return self.send_json({"ok": True, "ledger": led})
+
+
+def main():
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    print(f"Cadence → http://{HOST}:{PORT}  (data: {DATA_FILE})")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

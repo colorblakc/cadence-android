@@ -1,0 +1,51 @@
+name: Publish signed Cadence APK
+on:
+  push:
+    branches: [main]
+    paths: [companion/Cadence.apk]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cadence-android-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signer and read Android version
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          apk=companion/Cadence.apk
+          test -f "$apk" && test ! -L "$apk" || exit 1
+          certs="$("$tools/apksigner" verify --print-certs "$apk")"
+          signer="$(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([a-f0-9]+)$/\1/p' <<< "$certs")"
+          test "$signer" = "8c840e8a29a2bdff41458a9b8dd9083bd788d0dcb8a61cbe330996d1d474fdce"
+          info="$("$tools/aapt" dump badging "$apk")"
+          code="$(sed -nE "s/^package: name='app[.]cadence[.]partner' versionCode='([0-9]+)'.*/\1/p" <<< "$info")"
+          [[ "$code" =~ ^[1-9][0-9]{0,8}$ ]]
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+      - name: Publish only a newer build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.verify.outputs.code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          versions="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' |
+            sed -nE 's/^android-v([1-9][0-9]{0,8})$/\1/p' | sort -n)"
+          highest="$(tail -1 <<< "$versions")"
+          if (( CODE <= ${highest:-0} )); then
+            echo "Build $CODE is already published or superseded."
+            exit 0
+          fi
+          gh release create "android-v$CODE" companion/Cadence.apk --target "$GITHUB_SHA" \
+            --title "Cadence Android build $CODE" --notes "Signed Android update for Cadence." --latest

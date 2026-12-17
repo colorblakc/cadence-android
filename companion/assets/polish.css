@@ -1,0 +1,32 @@
+.frame article.metric{
+  --tone:var(--acc);
+  margin:12px 0;padding:19px 21px 20px;border-radius:25px;overflow:hidden;position:relative;
+  background:#15161b;
+  background:radial-gradient(ellipse 76% 145% at 104% -12%,color-mix(in srgb,var(--tone) 19%,transparent),transparent 96%),linear-gradient(122deg,#191b21,#101115);
+  border:1px solid #ffffff12;box-shadow:inset 0 1px #ffffff08,0 5px 15px #0002;
+}
+.frame article.metric.secondary{--tone:var(--acc3)}
+.metric h2{display:flex;align-items:center;gap:8px;color:var(--tone);margin:0;font-weight:550;font-size:16px;letter-spacing:-.015em}
+.metric h2 svg{width:19px;height:19px;flex:none}
+.metric .value{font-size:clamp(38px,11.6vw,54px);font-weight:430;letter-spacing:-.048em;line-height:1.15;margin:13px 0 7px;font-variant-numeric:tabular-nums}
+.metric .value small{display:inline;font-size:.54em;margin-left:7px;letter-spacing:-.025em;font-weight:420}
+.metric .caption{color:#bcc0c9;font-size:15px;letter-spacing:-.01em}
+.metric .dial{position:absolute;right:20px;top:50%;width:17%;max-width:76px;transform:translateY(-50%);color:var(--tone)}
+.metric .dial path{transform-origin:center;transition:transform .6s var(--ease)}
+@media(max-width:345px){.metric .dial{display:none}}
+.frame .tabs button{border:0;min-height:46px}
+.frame .tabs button:last-child{min-width:36px;justify-content:center}
+.frame .tabs:after{position:absolute;content:"";height:2px;background:var(--acc);border-radius:5px;bottom:0;left:0;width:var(--width);transform:translateX(var(--left));transition:transform .34s var(--ease),width .34s var(--ease),background .3s}
+button,.mark,label,input,.palette i,.signal,.metric h2,.dial{transition:transform .26s var(--ease),color .32s,background-color .24s,opacity .2s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:active,.mark:active,.frame .btn:active{transform:scale(.94);opacity:.78}
+label:active{transform:scale(.98)}
+input:before{transition:transform .26s var(--ease)}
+.palette button[aria-pressed=true] i{transform:scale(1.08)}
+.frame .headline h1{font-weight:420}
+@media(prefers-reduced-motion:no-preference){
+ .interval,.metric{animation:appear .38s var(--ease)}
+ .signal:before{animation:breathe 2.8s ease-in-out infinite}
+ @keyframes appear{from{opacity:0;transform:translateY(7px)}}
+ @keyframes breathe{50%{box-shadow:0 0 0 5px #34c77b15}}
+}
+@media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}

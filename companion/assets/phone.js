@@ -1,0 +1,123 @@
+const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
+let tab=0, previous='';
+const day=86400000;
+const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
+const time=t=>ist(t,{hour:'numeric',minute:'2-digit',hour12:true});
+const shift=t=>Math.floor((t+1800000)/day);
+const date=t=>ist(t,{weekday:'short',day:'numeric',month:'short'});
+function clock(ms){
+  const s=Math.max(0,Math.floor(ms/1000));
+  return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(x=>String(x).padStart(2,'0')).join(':');
+}
+function card(kind,label,value,foot){
+  const primary=kind==='work', ticking=value.includes(':');
+  const glyph=tab===2?'<rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4m8-4v4M3 10h18"/>':
+    primary?'<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m7 1 2-2m-9 9 3-4"/>':
+    '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>';
+  const seconds=ticking?Number(value.slice(-2)):0;
+  const dial=ticking?`<svg class="dial" viewBox="0 0 60 60" aria-hidden="true">
+    <circle cx="30" cy="30" r="27" stroke="currentColor" stroke-width="4" opacity=".48" fill="none" stroke-dasharray="1.1 1.72743"/>
+    <circle cx="30" cy="30" r="22" stroke="currentColor" stroke-width="1.7" opacity=".8" fill="none" stroke-dasharray="1 10.519"/>
+    <path style="transform:rotate(${seconds*6}deg)" stroke="currentColor" stroke-linecap="round" stroke-width="1.6" d="M30 8V35"/><circle cx="30" cy="30" r="2.7" fill="currentColor"/></svg>`:'';
+  return `<article class="metric ${primary?'primary':'secondary'}"><h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8">${glyph}</svg>${label}</h2><div class="value">${value}</div><div class="caption">${foot}</div>${dial}</article>`;
+}
+
+// Keep touch targets, focus, scroll offsets and animated controls alive between ticks.
+function reconcile(node,fresh){
+  if(node.nodeType===3){
+    if(node.nodeValue!==fresh.nodeValue)node.nodeValue=fresh.nodeValue;
+    return;
+  }
+  for(const name of node.getAttributeNames())if(!fresh.hasAttribute(name))node.removeAttribute(name);
+  for(const {name,value} of fresh.attributes)if(node.getAttribute(name)!==value)node.setAttribute(name,value);
+  if(node.tagName==='INPUT')node.checked=fresh.checked;
+  const children=[...fresh.childNodes];
+  children.forEach((child,i)=>{
+    const old=node.childNodes[i];
+    if(!old)node.appendChild(child);
+    else if(old.nodeName!==child.nodeName)old.replaceWith(child);
+    else reconcile(old,child);
+  });
+  while(node.childNodes.length>children.length)node.lastChild.remove();
+}
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+function moveIndicator(){
+  const el=tabs[tab],style=el.parentElement.style;
+  style.setProperty('--left',el.offsetLeft+'px');
+  style.setProperty('--width',el.offsetWidth+'px');
+}
+window.addEventListener('resize',moveIndicator);
+document.fonts.ready.then(moveIndicator);
+let now;
+function draw(){
+  now=Date.now();
+  document.documentElement.dataset.theme=Phone.theme();
+  const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
+  const start=live&&d.start, next=live&&d.next>now?d.next:0;
+  const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
+  const calls=(d.calls||[]).slice().reverse(),today=shift(now);
+  if(start){
+    const row=calls.find(r=>r[0]<=start+1000&&r[1]>=start);
+    if(row)row[1]=now;else calls.push([start,now]);
+  }
+  const rows=k=>calls.filter(r=>shift(r[0])===k);
+  let html='';
+  if(tab===0){
+    html=heading(live?(start?'On call':'Idle'):'Offline',live?
+      (start?'Working since ':'Free since ')+time(start||d.idle)+' IST':
+      (status==='Live'?'Waiting for update':status)+(d.seen?' · Last seen '+date(d.seen)+' '+time(d.seen)+' IST':''));
+    if(!live)html+='<button class="btn" onclick="Phone.pair()">Connect to Cadence</button>';
+    const t=today*day;
+    html+=`<div class="goals"><div class="datechip"><b>${ist(t,{day:'numeric'})}</b><span>${ist(t,{month:'short'})}</span></div><div class="g-val">Tonight · ${rows(today).length} call${rows(today).length===1?'':'s'}<small>Shift resets at 5:00 AM IST</small></div></div>`;
+    if(live){
+      const files=d.left==null?'Checking files':d.left+' files left · '+d.mine+' assigned';
+      html+=card('work',start?(d.ended?'Stream ended · Finishing up':d.ended===false?'Streaming':'On call'):'Idle time',
+        clock(now-(start||d.idle)),start?files:(next?'Free until '+time(next)+' IST':'No next call shown'));
+      if(start&&d.ended)html+=card('tat','Estimated work left',Math.ceil(d.low/60)+'–'+Math.ceil(d.high/60)+'<small>min</small>','Finish around '+time(now+d.low*1000)+' – '+time(now+d.high*1000)+' IST');
+      if(next)html+=card('tat',start?'Next call in':'Free for',clock(next-now),'Next call · '+date(next)+' · '+time(next)+' IST');
+      else if(start)html+='<div class="row">Next call <b>No time shown</b></div>';
+    }
+    html+=timeline('Timeline · IST',rows(today));
+  }else if(tab===1){
+    html=heading('History','Calls by shift · All times IST');
+    const days=new Set([today-1,...calls.map(r=>shift(r[0])).filter(k=>k<today)]);
+    for(const k of [...days].sort((a,b)=>b-a))html+=timeline((k===today-1?'Yesterday · ':'')+date(k*day),rows(k));
+  }else if(tab===2){
+    const l=d.leave,n=x=>+x.toFixed(2);
+    html=heading('Leaves','Paid leave · Current cycle');
+    if(l)html+=card('work','Available',n(l.accrued-l.used)+'<small>days</small>','Cycle started '+l.cycle)+card('tat','Accrued',n(l.accrued)+'<small>of '+l.annual+'</small>','Includes this month')+`<section><div class="row">Paid days used <b>${l.used}</b></div><div class="row">Monthly credit <b>${n(l.annual/12)}</b></div></section>`;
+    else html+='<section>Leave balance unavailable</section>';
+  }else{
+    html=heading('Alerts','Choose when to get notified')+'<section>'+
+      [['free','Call finished','High priority with a special chime when the portal returns to idle.'],['begin','Call started','When work begins on a call.'],['stream','Stream ended','Audio has stopped. Work may continue.']].map(([key,title,note])=>
+      `<label><span>${title}<small>${note}</small></span><input type="checkbox" onchange="Phone.toggle('${key}',this.checked)" ${Phone.enabled(key)?'checked':''}></label>`).join('')+
+      `<div class="row"><div>Finished alert sound<small>${Phone.custom()?'Custom audio':'Cadence chime'}</small>
+      <button class="link" onclick="Phone.chooseSound()">Choose MP3 or OGG</button>
+      ${Phone.custom()?'<button class="link" onclick="Phone.resetSound()"> · Reset</button>':''}</div>
+      <button class="sound" aria-label="Listen to finished alert" onclick="Phone.listen()"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></svg></button></div></section>
+      <section><h2>Theme</h2><div class="palette">${['Spectrum','Aurora','Ember','Lagoon'].map(name=>{
+        const key=name.toLowerCase();
+        return `<button data-theme="${key}" aria-pressed="${Phone.theme()===key}" onclick="changeTheme(this.dataset.theme)"><i></i>${name}</button>`;
+      }).join('')}</div></section>`+
+      '<section><h2>Live updates</h2><small>'+status+' · Includes the ongoing timer and widgets.</small><button class="btn" onclick="Phone.pair()">Connect</button>'+(Phone.enabled('run')?'<button class="btn steel" onclick="Phone.stop()">Pause</button>' :'')+'</section><button class="link" onclick="Phone.updates()">Check for updates</button>';
+  }
+  if(previous!==html){
+    const fresh=document.createElement('main');
+    fresh.innerHTML=html;
+    reconcile(main,fresh);
+    previous=html;
+  }
+}
+function changeTheme(name){
+  const apply=()=>{Phone.applyTheme(name);draw();};
+  if(document.startViewTransition&&!reduced.matches)document.startViewTransition(apply);
+  else apply();
+}
+function select(i){
+  const direction=Math.sign(i-tab);
+  tab=i;moveIndicator();tabs.forEach((b,k)=>b.setAttribute('aria-selected',k===i));draw();window.scrollTo(0,0);
+  if(direction&&!reduced.matches)main.animate([{opacity:.25,transform:'translateX('+direction*16+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:300,easing:'cubic-bezier(.16,1,.3,1)'});
+}
+tabs.forEach((b,i)=>b.onclick=()=>select(i));
+document.querySelector('.mark').onclick=()=>select(0);
+select(0);setInterval(draw,1000);
