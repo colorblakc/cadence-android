@@ -71,6 +71,35 @@ final class Sounds {
         p.edit().putString("etaChannel",id).apply();
         return id;
     }
+    static synchronized String chatChannel(Context context){
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        String id="chat-msg-v1";
+        if(manager.getNotificationChannel(id)==null){
+            NotificationChannel next=new NotificationChannel(id,"Messages from Vadu",NotificationManager.IMPORTANCE_HIGH);
+            next.enableVibration(true);
+            next.setVibrationPattern(new long[]{0,120,80,120});
+            next.setSound(Uri.parse("android.resource://"+context.getPackageName()+"/raw/chat_msg"),AUDIO);
+            manager.createNotificationChannel(next);
+        }
+        return id;
+    }
+    private static MediaPlayer chatPlayer;
+    static synchronized void playChat(Context context){
+        try{
+            if(chatPlayer!=null){chatPlayer.release();chatPlayer=null;}
+            Uri uri=Uri.parse("android.resource://"+context.getPackageName()+"/raw/chat_msg");
+            MediaPlayer player=new MediaPlayer();
+            chatPlayer=player;
+            player.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            player.setDataSource(context,uri);
+            player.setOnCompletionListener(mp->{synchronized(Sounds.class){if(chatPlayer==mp)chatPlayer=null;}mp.release();});
+            player.setOnErrorListener((mp,what,extra)->{synchronized(Sounds.class){if(chatPlayer==mp)chatPlayer=null;}mp.release();return true;});
+            player.prepareAsync();
+            player.setOnPreparedListener(MediaPlayer::start);
+        }catch(Exception ignored){
+            if(chatPlayer!=null){try{chatPlayer.release();}catch(Exception e){}chatPlayer=null;}
+        }
+    }
     static synchronized void select(Activity a,Uri uri){
         SharedPreferences p=a.getSharedPreferences("live",0);
         String old=p.getString("channel","free"), prior=p.getString("sound",null);

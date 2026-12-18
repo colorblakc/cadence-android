@@ -60,7 +60,7 @@ public class PushService extends FirebaseMessagingService {
       String channel="push_alerts_v1";nm.createNotificationChannel(new NotificationChannel(channel,"Messages and updates",NotificationManager.IMPORTANCE_HIGH));
       if(nm.areNotificationsEnabled()&&(Build.VERSION.SDK_INT<33||checkSelfPermission("android.permission.POST_NOTIFICATIONS")==PackageManager.PERMISSION_GRANTED)){
         boolean isUpdate="update".equals(type);int id=isUpdate?90:89;
-        Intent intent=new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);if(isUpdate)intent.putExtra("update",true);
+        Intent intent=new Intent(this,Main.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);if(isUpdate)intent.putExtra("update",true);else intent.putExtra("tab","chat");
         PendingIntent open=PendingIntent.getActivity(this,id,intent,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
         nm.notify(id,new Notification.Builder(this,channel).setSmallIcon(R.drawable.mark).setContentTitle(isUpdate?"Cadence update available":"New Cadence message").setContentText("Tap to open Cadence.").setContentIntent(open).setAutoCancel(true).build());
       }

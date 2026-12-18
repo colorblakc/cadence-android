@@ -82,17 +82,17 @@ class CompanionTests(unittest.TestCase):
             save.assert_not_called()
 
     def test_partner_replies_survive_offline_and_are_bounded(self):
-        self.data['macReplies'] = [{'id': str(i), 'text': 'Miss you 🫶', 'at': self.now+i} for i in range(60)]
+        self.data['macReplies'] = [{'id': str(i), 'text': 'Miss you 🫶', 'at': self.now+i} for i in range(210)]
         state = bridge.snapshot(self.data, self.now)
         self.assertFalse(state['online'])
-        self.assertEqual(len(state['macReplies']), 50)
+        self.assertEqual(len(state['macReplies']), 200)
         self.assertEqual(state['macReplies'][-1]['text'], 'Miss you 🫶')
         self.assertEqual(state['macReplies'][0]['id'], '10')
 
     def test_mac_reply_roundtrip_and_limit(self):
         request = Mock(path='/api/mac-reply')
         request.read_body.return_value = {'text': 'Miss you 🫶', 'avatar': 'booth_worried'}
-        with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data') as save:
+        with patch.object(server, 'read_data', return_value=self.data), patch.object(server, 'write_data') as save, patch.object(server.time, 'time', return_value=self.now / 1000):
             server.Handler.do_POST(request)
             save.assert_called_once()
         self.assertEqual(bridge.snapshot(self.data, self.now)['macReplies'][0]['text'], 'Miss you 🫶')
@@ -309,6 +309,45 @@ class CompanionTests(unittest.TestCase):
                 self.assertEqual([m['id'] for m in fetched['macReplies']], [id1, id2])
                 receipts = {r['id']: r['status'] for r in fetched['macReplyReceipts']}
                 self.assertEqual(receipts, {id1: 'seen', id2: 'delivered'})
+
+    def test_chat_history_wipes_at_five_am_ist(self):
+        boundary = int(dt.datetime(2026, 12, 18, 5, 0, tzinfo=bridge.IST).timestamp() * 1000)
+        before_reset = boundary - 1000
+        after_reset = boundary
+        cid_old = str(uuid.uuid4())
+        cid_new = str(uuid.uuid4())
+        self.data['chatDay'] = '2026-12-17'
+        self.data['replies'] = [{'id': cid_old, 'text': 'Night shift', 'avatar': 'booth_heart', 'at': before_reset}]
+        self.data['replyIds'] = [cid_old]
+        self.data['macReplies'] = [{'id': cid_old, 'text': 'Still up', 'avatar': 'booth_soft', 'at': before_reset}]
+        self.data['macReplyIds'] = [cid_old]
+        self.data['replyReceipts'] = [{'id': cid_old, 'status': 'seen', 'at': before_reset}]
+        self.data['macReplyReceipts'] = [{'id': cid_old, 'status': 'delivered', 'at': before_reset}]
+
+        # Before 5:00 AM IST: messages from late night are still in the same shift day.
+        snap_before = bridge.snapshot(self.data, before_reset)
+        self.assertEqual(len(snap_before['replies']), 1)
+        self.assertEqual(len(snap_before['macReplies']), 1)
+
+        # At/after 5:00 AM IST: snapshot excludes yesterday's chat and server prune wipes it.
+        snap_after = bridge.snapshot(self.data, after_reset)
+        self.assertEqual(snap_after['replies'], [])
+        self.assertEqual(snap_after['macReplies'], [])
+        self.assertEqual(snap_after['replyReceipts'], [])
+
+        self.assertTrue(server.prune_chat(self.data, after_reset))
+        self.assertEqual(self.data['replies'], [])
+        self.assertEqual(self.data['macReplies'], [])
+        self.assertEqual(self.data['replyIds'], [])
+        self.assertEqual(self.data['macReplyIds'], [])
+        self.assertEqual(self.data['replyReceipts'], [])
+        self.assertEqual(self.data['macReplyReceipts'], [])
+        self.assertEqual(self.data['chatDay'], '2026-12-18')
+
+        self.data['replies'] = [{'id': cid_new, 'text': 'New day', 'avatar': 'booth_heart', 'at': after_reset}]
+        self.data['replyIds'] = [cid_new]
+        self.assertFalse(server.prune_chat(self.data, after_reset + 60000))
+        self.assertEqual(len(self.data['replies']), 1)
 
 
 if __name__ == '__main__':

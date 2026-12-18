@@ -25,8 +25,66 @@ SCRIPTS = ("cadence-hud.user.js", "tempo.user.js")
 ELITE_URL = "http://127.0.0.1:17831/data"
 ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 LOCK = threading.Lock()
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
 UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+
+
+def shift_day(ms):
+    return (datetime.datetime.fromtimestamp(ms / 1000, IST) - datetime.timedelta(hours=5)).date()
+
+
+def prune_chat(data, now_ms):
+    today = shift_day(now_ms)
+    today_key = today.isoformat()
+    changed = False
+
+    def same_day(item):
+        at = item.get("at") if isinstance(item, dict) else None
+        return isinstance(at, int) and not isinstance(at, bool) and at > 0 and shift_day(at) == today
+
+    rolled = isinstance(data.get("chatDay"), str) and data.get("chatDay") != today_key
+    for key in ("replies", "macReplies"):
+        items = data.get(key)
+        if isinstance(items, list):
+            kept = [x for x in items if same_day(x)]
+            if len(kept) != len(items):
+                data[key] = kept
+                changed = True
+
+    if isinstance(data.get("reply"), dict) and not same_day(data["reply"]):
+        data.pop("reply", None)
+        changed = True
+
+    for receipt_key in ("replyReceipts", "macReplyReceipts"):
+        receipts = data.get(receipt_key)
+        if isinstance(receipts, list):
+            kept_r = [r for r in receipts if same_day(r)]
+            if len(kept_r) != len(receipts):
+                data[receipt_key] = kept_r
+                changed = True
+
+    if rolled or changed:
+        if isinstance(data.get("replyIds"), list):
+            keep_r = {x.get("id") for x in data.get("replies", []) if isinstance(x, dict)}
+            new_r_ids = [cid for cid in data["replyIds"] if cid in keep_r]
+            if len(new_r_ids) != len(data["replyIds"]):
+                data["replyIds"] = new_r_ids
+                changed = True
+        if isinstance(data.get("macReplyIds"), list):
+            keep_m = {x.get("id") for x in data.get("macReplies", []) if isinstance(x, dict)}
+            new_m_ids = [cid for cid in data["macReplyIds"] if cid in keep_m]
+            if len(new_m_ids) != len(data["macReplyIds"]):
+                data["macReplyIds"] = new_m_ids
+                changed = True
+        if rolled and data.get("vaduTypingUntil"):
+            data["vaduTypingUntil"] = 0
+            changed = True
+
+    if data.get("chatDay") != today_key:
+        data["chatDay"] = today_key
+        changed = True
+    return changed
 
 
 def empty():
@@ -121,6 +179,8 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/reply":
             with LOCK:
                 data = read_data()
+                if prune_chat(data, int(time.time() * 1000)):
+                    write_data(data)
                 return self.send_json({
                     "replies": data.get("replies", [data["reply"]] if data.get("reply") else []),
                     "macReplies": data.get("macReplies", []),
@@ -128,7 +188,10 @@ class Handler(SimpleHTTPRequestHandler):
                 })
         if self.path.startswith("/api/data"):
             with LOCK:
-                return self.send_json(read_data())
+                data = read_data()
+                if prune_chat(data, int(time.time() * 1000)):
+                    write_data(data)
+                return self.send_json(data)
         if self.path.startswith("/api/health"):
             return self.send_json({"ok": True})
         if self.path.startswith("/api/elite"):
@@ -170,11 +233,16 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"error": "invalid reply"}, 400)
             with LOCK:
                 data = read_data()
+                now_ms = int(time.time() * 1000)
+                pruned = prune_chat(data, now_ms)
                 ids = data.setdefault("replyIds", [])
                 if cid not in ids:
                     data["reply"] = {"id": cid, "text": text.strip(), "at": at, "avatar": avatar}
                     data["replies"] = (data.get("replies", []) + [data["reply"]])[-200:]
                     data["replyIds"] = (ids + [cid])[-200:]
+                    prune_chat(data, now_ms)
+                    write_data(data)
+                elif pruned:
                     write_data(data)
             return self.send_json({"ok": True})
         if self.path == "/api/reply-receipt":
@@ -243,13 +311,17 @@ class Handler(SimpleHTTPRequestHandler):
             msg_id = cid or str(uuid.uuid4())
             with LOCK:
                 data = read_data()
+                now_ms = int(time.time() * 1000)
+                pruned = prune_chat(data, now_ms)
                 mac_ids = data.setdefault("macReplyIds", [])
                 existing_replies = data.get("macReplies", [])
                 if msg_id not in mac_ids and not any(isinstance(m, dict) and m.get("id") == msg_id for m in existing_replies):
-                    message = {"id": msg_id, "text": text.strip(), "at": int(time.time() * 1000), "avatar": avatar}
-                    data["macReplies"] = (existing_replies + [message])[-50:]
+                    message = {"id": msg_id, "text": text.strip(), "at": now_ms, "avatar": avatar}
+                    data["macReplies"] = (existing_replies + [message])[-200:]
                     data["macReplyIds"] = (mac_ids + [msg_id])[-200:]
                     data["vaduTypingUntil"] = 0
+                    write_data(data)
+                elif pruned:
                     write_data(data)
             return self.send_json({"ok": True})
         if self.path == "/api/mac-reply-receipt":
@@ -339,6 +411,7 @@ class Handler(SimpleHTTPRequestHandler):
                 data = read_data()
                 data["live"] = body.get("live") if isinstance(body, dict) else None
                 now = int(time.time() * 1000)
+                prune_chat(data, now)
                 state = body.get("presence") if isinstance(body, dict) else None
                 previous = data.get("presence") or {}
                 if now - data.get("hudSeen", 0) >= 45000 or not isinstance(state, dict):

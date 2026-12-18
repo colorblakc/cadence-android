@@ -23,6 +23,13 @@ public class Monitor extends Service {
     static PendingIntent open(Context c) {
         return PendingIntent.getActivity(c, 0, new Intent(c, Main.class), PendingIntent.FLAG_IMMUTABLE);
     }
+    static PendingIntent openChat(Context c) {
+        Intent i = new Intent(c, Main.class).putExtra("tab", "chat").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c, 12, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+    static boolean sameShiftDay(long aMs, long bMs) {
+        return aMs > 0 && bMs > 0 && Math.floorDiv(aMs + 1800000L, 86400000L) == Math.floorDiv(bMs + 1800000L, 86400000L);
+    }
 
     static int avatarResource(Context c, String state) {
         boolean jaanu = c.getSharedPreferences("live", 0).getString("mode", "jaanu").equals("jaanu");
@@ -98,6 +105,7 @@ public class Monitor extends Service {
         manager.cancel(11);
         Sounds.channel(this);
         Sounds.etaChannel(this);
+        Sounds.chatChannel(this);
         startForeground(1, notification("live", "Cadence", "Connecting…").setOngoing(true).build());
         worker.scheduleWithFixedDelay(this::poll, 0, 5, TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(() -> Updater.checkInBackground(this), 10, 15 * 60, TimeUnit.SECONDS);
@@ -385,8 +393,9 @@ public class Monitor extends Service {
             for (int i = 0; i < saved.length(); i++) seen.add(saved.optString(i));
         } catch (Exception ignored) {}
         boolean enabled = prefs.getBoolean("partnerMessages", true);
-        String messageChannel = Sounds.etaChannel(context);
+        String messageChannel = Sounds.chatChannel(context);
         boolean canNotify = canNotify(context, manager, messageChannel);
+        boolean inForeground = Main.foreground;
         long now = System.currentTimeMillis();
         int notified = 0;
         boolean anyRecent = false;
@@ -398,18 +407,19 @@ public class Monitor extends Service {
             String id = item.optString("id", "").trim(), text = item.optString("text", "").trim();
             long at = item.optLong("at");
             if (id.isEmpty() || text.isEmpty()) continue;
-            boolean recent = at > 0 && at <= now + 300000 && now - at < 24 * 60 * 60 * 1000L;
+            boolean recent = at > 0 && at <= now + 300000 && sameShiftDay(at, now);
             if (recent) {
                 anyRecent = true;
                 deliveredIds.add(id);
             }
             if (seen.contains(id)) continue;
-            if (enabled && recent && !canNotify) continue;
-            if (enabled && recent) {
+            if (!inForeground && enabled && recent && !canNotify) continue;
+            if (!inForeground && enabled && recent) {
                 try {
                     manager.cancel(89);
                     Notification.Builder b = buildNotification(context, prefs, messageChannel, "Vadu 💌", text)
                         .setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.getResources(), avatarPoseResource(context, item.optString("avatar", "booth_heart"))))
+                        .setContentIntent(openChat(context))
                         .setAutoCancel(true);
                     manager.notify(10000 + (id.hashCode() & 0x3fffffff), b.build());
                     notified++;

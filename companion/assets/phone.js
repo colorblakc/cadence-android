@@ -1,7 +1,8 @@
 const soundThumb=name=>name==='Well well well'?'<img class="sound-thumb" src="well-well-cat.png" alt="">':name==='Mmm yapaapaa'?'<img class="sound-thumb" src="yapaapaa-cat.png" alt="">':name==='Uiiiaauuuiaaii'?'<img class="sound-thumb" src="uii-cat.png" alt="">':name==='Muhehehe'?'<img class="sound-thumb" src="muhehe-cat.png" alt="">':'';
 const themeColors={rainbow:['#ffadad','#ffd6a5','#fdffb6','#caffbf','#9bf6ff','#a0c4ff','#bdb2ff','#ffc6ff','#fffffc'],dreams:['#ff99c8','#fcf6bd','#d0f4de','#a9def9','#e4c1f9'],lavender:['#fdc5f5','#f7aef8','#b388eb','#8093f1','#72ddf7'],cucumber:['#f4ffbf','#eaffbf','#dfffbf','#bfffbf','#bfffdf','#bffff3','#bfffff','#bff3ff','#bfeaff'],spectrum:['#6ea8ff','#b49cff','#34c77b'],aurora:['#c98bff','#5fd4f0','#b5ef4a'],ember:['#ff8a3d','#ff5f57','#3ddc84'],lagoon:['#2dd4bf','#60a5fa','#a3e635']};
 const themeStripe=key=>'linear-gradient(90deg,'+themeColors[key].map((color,i,all)=>color+' '+(100*i/all.length)+'% '+(100*(i+1)/all.length)+'%').join(',')+')';
-let replyText='',replyOpen=false,replyCategory='love',replyAvatar='booth_heart',avatarOpen=false,ideasOpen=false;
+let replyText='',replyCategory='love',replyAvatar='booth_heart',avatarOpen=false,ideasOpen=false;
+let chatBootstrapped=false,chatUnread=false,chatForceScrollBottom=false;
 const sentSeenMacNotes=new Set();
 function markNotesSeen(ids){
   if(typeof Phone.markMacRepliesSeen!=='function')return;
@@ -14,12 +15,31 @@ const avatarPoses=['corner','side','bottom','top','tilt','closeup','half','booth
 const poseLabel=p=>p.replace('booth_','').replace('_',' ');
 function vaduAvatarPath(p){const pose=avatarPoses.includes(p)?p:'booth_heart';return 'avatars/vadu_'+pose+(pose.startsWith('booth_')?'.png':'.svg')}
 function avatarPath(p){return 'avatars/jaanu_'+p+(p.startsWith('booth_')?'.png':'.svg')}
-function dismissedNotes(){try{return JSON.parse(localStorage.getItem('dismissedMacNotes')||'[]')}catch(e){return []}}
-function dismissMacNote(id){markNotesSeen([id]);try{localStorage.setItem('dismissedMacNotes',JSON.stringify([...new Set([...dismissedNotes(),id])].slice(-200)))}catch(e){}draw()}
+function readLocalJson(key,fallback){try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}}
+function writeLocalJson(key,val){try{localStorage.setItem(key,JSON.stringify(val));}catch(e){}}
+function ensureChatDay(t){
+  const k=String(shift(t));
+  let prev='';
+  try{prev=localStorage.getItem('cadenceChatDay')||'';}catch(e){}
+  if(prev!==k){
+    try{
+      localStorage.setItem('cadenceChatDay',k);
+      localStorage.removeItem('cadenceChatSent');
+      localStorage.removeItem('cadenceChatKnownIn');
+      localStorage.removeItem('dismissedMacNotes');
+    }catch(e){}
+    sentSeenMacNotes.clear();
+    chatUnread=false;
+  }
+  return Number(k);
+}
+function playChatMsgSound(){
+  try{if(typeof Phone.playChatSound==='function'){Phone.playChatSound();return;}}catch(e){}
+}
 const replyPresets=['Vadu, waiting for you 🥺','Vadu darling, come back soon 💕','Majha baal, I miss you 🫶','Bacchu, take your time ❤️','Bhondu, you owe me cuddles 😤💕','Golya, I’m thinking of you 🥰','Motu, come to me when you’re free 🤍','I miss you so much, Vadu 🥺❤️','Missing you extra today, bacchu 🫂','Can’t wait to see you, majha baal 💕','Don’t talk to me right now.','Fine, do your work, laters.','I’m a little upset. Let’s talk later.'];
 let selectedLeaveType='paid_leave';
-const main=document.querySelector('main'), tabs=[...document.querySelectorAll('nav button')];
-let tab=0, previous='', checklistOpen=false, settingsPage='', soundOpen=false,tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false;
+const main=document.querySelector('main'), frame=document.querySelector('.frame'), tabs=[...document.querySelectorAll('nav button[data-tab]')];
+let tab='overview', previous='', checklistOpen=false, settingsPage='', soundOpen=false,tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false;
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
@@ -44,7 +64,7 @@ function nextDialAngle(kind,seconds){
 }
 function card(kind,label,value,foot){
   const primary=kind==='work', ticking=value.includes(':');
-  const glyph=tab===2?'<rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4m8-4v4M3 10h18"/>':
+  const glyph=tab==='leaves'?'<rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4m8-4v4M3 10h18"/>':
     primary?'<circle cx="12" cy="14" r="8"/><path d="M10 2h4m-2 0v4m7 1 2-2m-9 9 3-4"/>':
     '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>';
   const seconds=ticking?Number(value.slice(-2)):0;
@@ -81,8 +101,21 @@ function reconcile(node,fresh){
   while(node.childNodes.length>children.length)node.lastChild.remove();
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+function tabIndex(name){return tabs.findIndex(b=>b.dataset.tab===name);}
+function syncTabChrome(){
+  const jaanu=Phone.mode()==='jaanu';
+  const chatBtn=tabs.find(b=>b.dataset.tab==='chat');
+  if(chatBtn){
+    chatBtn.hidden=!jaanu;
+    const dot=chatBtn.querySelector('.tab-dot');
+    if(dot)dot.hidden=!chatUnread;
+  }
+  if(!jaanu && tab==='chat')tab='overview';
+  frame?.classList.toggle('is-chat',tab==='chat');
+}
 function moveIndicator(){
-  const el=tabs[tab],nav=el.parentElement,style=nav.style;
+  syncTabChrome();
+  const el=tabs.find(b=>b.dataset.tab===tab && !b.hidden)||tabs[0],nav=el.parentElement,style=nav.style;
   style.setProperty('--left',el.offsetLeft+'px');
   style.setProperty('--width',el.offsetWidth+'px');
   if(!nav.dataset.ready)requestAnimationFrame(()=>{nav.dataset.ready='1';});
@@ -90,26 +123,97 @@ function moveIndicator(){
 window.addEventListener('resize',moveIndicator);
 document.fonts.ready.then(moveIndicator);
 let now;
+function collectChatMessages(d,todayShift){
+  const byId=new Map();
+  const incoming=Array.isArray(d.macReplies)?d.macReplies:[];
+  for(const m of incoming){
+    if(!m||typeof m.id!=='string'||typeof m.text!=='string'||!m.text.trim())continue;
+    const at=Number(m.at)||0;
+    if(at<=0||at>now+300000||shift(at)!==todayShift)continue;
+    byId.set(m.id,{id:m.id,from:'vadu',text:m.text,at,avatar:m.avatar||'booth_heart',state:'ok'});
+  }
+  const receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
+  const receiptMap=new Map(receipts.filter(r=>r&&r.id).map(r=>[r.id,r]));
+  const pending=typeof Phone.pendingReplies==='function'?(()=>{try{return JSON.parse(Phone.pendingReplies());}catch(e){return[];}})():[];
+  const pendingIds=new Set(pending.map(p=>p&&p.id).filter(Boolean));
+  const localSent=readLocalJson('cadenceChatSent',[]);
+  const addMine=(item,source)=>{
+    if(!item||typeof item.id!=='string'||typeof item.text!=='string'||!item.text.trim())return;
+    const at=Number(item.at)||0;
+    if(at<=0||shift(at)!==todayShift)return;
+    const existing=byId.get(item.id);
+    if(existing && source!=='server')return;
+    const rec=receiptMap.get(item.id);
+    let state='Sent';
+    if(pendingIds.has(item.id))state='Sending…';
+    else if(rec?.status==='seen')state='Read '+time(rec.at||at);
+    else if(rec?.status==='delivered')state='Delivered';
+    else if(item.id===Phone.replyLastId()){
+      const raw=Phone.replyStatus()||'';
+      if(raw==='Sending…'||raw.startsWith('Waiting')||raw.startsWith('Could not')||raw==='Check pairing code')state=raw;
+      else if(raw.startsWith('Seen'))state='Seen';
+      else if(raw.startsWith('Delivered'))state='Delivered';
+    }
+    byId.set(item.id,{id:item.id,from:'jaanu',text:item.text,at,avatar:item.avatar||'booth_heart',state});
+  };
+  for(const item of localSent)addMine(item,'local');
+  for(const item of pending)addMine(item,'pending');
+  if(Array.isArray(d.replies))for(const item of d.replies)addMine(item,'server');
+  return [...byId.values()].sort((a,b)=>a.at-b.at||a.id.localeCompare(b.id));
+}
+function handleIncomingChatEvents(d,todayShift){
+  if(Phone.mode()!=='jaanu')return;
+  const incoming=(Array.isArray(d.macReplies)?d.macReplies:[]).filter(m=>m&&typeof m.id==='string'&&typeof m.text==='string'&&m.text.trim()&&Number(m.at)>0&&Number(m.at)<=now+300000&&shift(Number(m.at))===todayShift);
+  const stored=readLocalJson('cadenceChatKnownIn',null);
+  if(!chatBootstrapped){
+    chatBootstrapped=true;
+    const known=new Set(Array.isArray(stored)?stored:[]);
+    incoming.forEach(m=>known.add(m.id));
+    writeLocalJson('cadenceChatKnownIn',[...known].slice(-200));
+    return;
+  }
+  const known=new Set(Array.isArray(stored)?stored:[]);
+  let hasNew=false;
+  for(const m of incoming){
+    if(!known.has(m.id)){
+      known.add(m.id);
+      hasNew=true;
+    }
+  }
+  if(hasNew){
+    writeLocalJson('cadenceChatKnownIn',[...known].slice(-200));
+    if(!document.hidden)playChatMsgSound();
+    if(tab!=='chat')chatUnread=true;
+  }
+}
 function draw(){
   now=Date.now();
+  if(typeof Phone.consumeOpenTab==='function'){
+    const openTab=Phone.consumeOpenTab();
+    if(openTab && Phone.mode()==='jaanu' && tab!==openTab){select(openTab,true);return;}
+  }
+  const today=ensureChatDay(now);
+  syncTabChrome();
   document.documentElement.dataset.theme=Phone.theme();
   document.documentElement.dataset.mode=Phone.mode();
   document.documentElement.dataset.pastel=Phone.jaanuTheme();
   document.documentElement.dataset.classic=Phone.mode()==='jaanu'&&Phone.gradients()?Phone.jaanuClassic():'';
   document.documentElement.dataset.gradients=Phone.gradients()?'on':'off';
   const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
+  handleIncomingChatEvents(d,today);
+  syncTabChrome();
   const pairing=status==='Pair with Cadence'||status==='Enter new pairing code'||status==='Check pairing code'||status==='Enter the full pairing code';
   const pairForm=()=>`<div class="pair-inline"><b>Connect to Cadence</b><small>${status==='Check pairing code'?'That pairing code could not be verified. Enter it again.':status==='Enter the full pairing code'?'Enter the full pairing code.':'Enter your private pairing code.'}</small><input id="pair-code" type="password" autocomplete="off" placeholder="Pairing code" aria-label="Pairing code"><button class="btn steel" onclick="submitPair()">Connect</button></div>`;
   const start=live&&d.start, next=live&&d.next>now?d.next:0;
   const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
-  const calls=(d.calls||[]).slice().reverse(),today=shift(now);
+  const calls=(d.calls||[]).slice().reverse();
   if(start){
     const row=calls.find(r=>r[0]<=start+1000&&r[1]>=start);
     if(row)row[1]=now;else calls.push([start,now,d.callName||'']);
   }
   const rows=k=>calls.filter(r=>shift(r[0])===k);
   let html='';
-  if(tab===0){
+  if(tab==='overview'){
     html=heading(live?(start?(Phone.mode()==='jaanu'?'Vadu is on call':'On call'):(Phone.mode()==='jaanu'?'Vadu is free':'Idle')):'Offline',live?
       (start?'Working since ':'Free since ')+time(start||d.idle)+' IST':
       (status==='Live'?'Waiting for update':status)+(d.seen?' · Last seen '+date(d.seen)+' '+time(d.seen)+' IST':''));
@@ -135,25 +239,12 @@ function draw(){
       const addon=d.eta.message||(['<1 hour','1–2 hours'].includes(d.eta.label)?'I’ll be there soon 🫶':'Sorry bacchu, it might take a bit of time 🥺');
       html+='<section class="avatar-message"><img src="avatars/vadu_booth_'+(['<1 hour','1–2 hours'].includes(d.eta.label)?'heart':'worried')+'.png" alt=""><div><h2>'+safe(etaGreeting(d.eta.name))+'</h2><small>'+safe(addon)+' · '+safe(d.eta.label)+(estimate?' · '+estimate:'')+'</small></div></section>';
     }
-    if(Phone.mode()==='jaanu' && Array.isArray(d.macReplies) && d.macReplies.length){
-      const dismissed=dismissedNotes();const notes=d.macReplies.filter(item=>item && typeof item.id==='string' && typeof item.text==='string' && item.text.trim() && Number(item.at)>0 && now-Number(item.at)<12*3600000 && Number(item.at)<=now+300000 && !dismissed.includes(item.id)).slice(-5);
-      if(notes.length){if(!document.hidden)markNotesSeen(notes.map(n=>n.id));html+=`<section class="avatar-message partner-note"><div class="partner-note-body"><h2>Vadu 💌</h2><div class="partner-note-list">${notes.map(note=>`<div class="partner-note-item"><img class="note-emote" src="${vaduAvatarPath(note.avatar)}" alt=""><div class="partner-note-text"><p>${safe(note.text)}</p><small>${note.at?time(note.at):''}</small></div><button type="button" class="note-dismiss" aria-label="Dismiss message" data-id="${safe(note.id)}" onclick="dismissNoteAnimated(this,this.dataset.id)">×</button></div>`).join('')}</div></div></section>`;}
-    }
-    if(Phone.mode()==='jaanu'){
-      const lastId=Phone.replyLastId(), rawStatus=Phone.replyStatus(), receipts=Array.isArray(d.replyReceipts)?d.replyReceipts:[];
-      const isPendingOrError=rawStatus==='Sending…'||rawStatus.startsWith('Waiting for connection')||rawStatus.startsWith('Could not')||rawStatus.startsWith('Enter up to')||rawStatus==='Check pairing code';
-      const receipt=lastId&&!isPendingOrError?receipts.find(r=>r&&r.id===lastId):null;
-      const state=(receipt?.status==='seen'||rawStatus.startsWith('Seen'))?'Seen':(receipt?.status==='delivered'||rawStatus.startsWith('Delivered'))?'Delivered':rawStatus.startsWith('Sent')?'Sent':'';
-      const replyComposerStatus=state==='Seen'?'Seen by Vadu':state==='Delivered'?'Delivered to Vadu’s Mac':rawStatus;
-      const typing=Number(d.vaduTypingUntil)>now;
-      html+=`<section class="reply-box"><div class="reply-heading"><div><h2>A note for Vadu 💌</h2><small>A little something, whenever you like.</small></div><button type="button" class="reply-open" aria-expanded="${replyOpen}" onclick="toggleReplyComposer()">${replyOpen?'Done':'Write'}</button></div>${(replyComposerStatus||typing)?`<div class="reply-presence" role="status">${replyComposerStatus?`<span class="reply-status">${safe(replyComposerStatus)}</span>`:''}${typing?'<span class="reply-typing">Vadu is typing…</span>':''}</div>`:''}${replyOpen?`<div class="reply-composer"><div class="reply-input"><textarea id="reply-text" aria-label="Message for Vadu" maxlength="320" rows="2" placeholder="Write to Vadu…" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.max(78,this.scrollHeight)+'px';document.querySelector('#reply-count').textContent=Array.from(replyText).length+'/160'">${safe(replyText)}</textarea><small id="reply-count">${Array.from(replyText).length}/160</small></div><div class="reply-toolbar"><button type="button" class="avatar-current" aria-expanded="${avatarOpen}" aria-label="Choose avatar (${safe(poseLabel(replyAvatar))})" onclick="toggleAvatarPicker()"><img src="${avatarPath(replyAvatar)}" alt=""><small>${safe(poseLabel(replyAvatar))}</small></button><button type="button" class="reply-ideas-toggle" aria-expanded="${ideasOpen}" onclick="toggleReplyIdeas()">Ideas</button><button type="button" class="btn steel reply-send" onclick="sendReply(this)">Send <span aria-hidden="true">♡</span></button></div>${avatarOpen?`<div class="avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}${ideasOpen?`<div class="reply-ideas"><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div></div>`:''}</div>`:''}</section>`;
-    }
     html+=timeline('Timeline · IST',rows(today));
-  }else if(tab===1){
+  }else if(tab==='history'){
     html=heading('History','Calls by shift · All times IST');
     const days=new Set([today-1,...calls.map(r=>shift(r[0])).filter(k=>k<today)]);
     for(const k of [...days].sort((a,b)=>b-a))html+=timeline((k===today-1?'Yesterday · ':'')+date(k*day),rows(k));
-  }else if(tab===2){
+  }else if(tab==='leaves'){
     const l=d.leave,n=x=>+x.toFixed(2);
     html=heading('Leaves','Paid leave · Current cycle');
     if(l)html+=card('work','Available',n(l.accrued-l.used)+'<small>days</small>','Cycle started '+l.cycle)+card('tat','Accrued',n(l.accrued)+'<small>of '+l.annual+'</small>','Includes this month')+`<section><div class="row">Paid days used <b>${l.used}</b></div><div class="row">Monthly credit <b>${n(l.annual/12)}</b></div></section>`;
@@ -181,6 +272,42 @@ function draw(){
       if(Phone.mode()==='vadu'&&Phone.adminPaired())html+=`<section class="leave-form"><h2>Add leave</h2><small>Save a paid or unpaid day to Cadence.</small><label>Date<input id="leave-day" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" value="${safe(l.today)}"></label><div class="leave-type-field"><span>Type</span><details class="leave-picker"><summary><span>${selectedLeaveType==='paid_leave'?'Paid leave':'Unpaid leave'}</span><i class="picker-toggle" aria-hidden="true"></i></summary><div class="leave-options"><button type="button" aria-pressed="${selectedLeaveType==='paid_leave'}" onclick="chooseLeaveType('paid_leave')"><i class="paid-dot"></i>Paid leave</button><button type="button" aria-pressed="${selectedLeaveType==='personal_leave'}" onclick="chooseLeaveType('personal_leave')"><i class="unpaid-dot"></i>Unpaid leave</button></div></details><input id="leave-type" type="hidden" value="${selectedLeaveType}"></div><label>Note<input id="leave-note" type="text" maxlength="200" placeholder="Optional note"></label><button class="btn steel" onclick="saveLeave()">Save leave</button><small id="leave-status">${safe(Phone.leaveStatus())}</small></section>`;
     }
 
+  }else if(tab==='chat'){
+    chatUnread=false;
+    const msgs=collectChatMessages(d,today);
+    const vaduIds=msgs.filter(m=>m.from==='vadu').map(m=>m.id);
+    if(!document.hidden && vaduIds.length)markNotesSeen(vaduIds);
+    const lastVadu=[...msgs].reverse().find(m=>m.from==='vadu');
+    const lastMine=[...msgs].reverse().find(m=>m.from==='jaanu');
+    const typing=Number(d.vaduTypingUntil)>now;
+    const liveSub=typing?'typing…':live?(start?'On call':'Free now'):'Today · clears 5 AM IST';
+    let thread='';
+    if(!msgs.length && !typing){
+      thread=`<div class="chat-empty"><img src="${vaduAvatarPath('booth_heart')}" alt=""><b>Vadu 💜</b><small>Today’s messages appear here like SMS and clear automatically at 5:00 AM IST.</small></div>`;
+    }else{
+      let lastDividerAt=0;
+      msgs.forEach((m,i)=>{
+        const prev=msgs[i-1], nextM=msgs[i+1];
+        const showDivider=!prev || m.at-lastDividerAt>15*60000;
+        if(showDivider){lastDividerAt=m.at;thread+=`<div class="chat-time-divider">${safe(time(m.at))}</div>`;}
+        const firstInGroup=!prev || prev.from!==m.from || showDivider || (m.at-prev.at>2*60000);
+        const lastInGroup=!nextM || nextM.from!==m.from || (nextM.at-m.at>2*60000);
+        const isMe=m.from==='jaanu';
+        const av=isMe?avatarPath(m.avatar):vaduAvatarPath(m.avatar);
+        thread+=`<div class="chat-row ${isMe?'me':'them'}${firstInGroup?' gap-top':''}${lastInGroup?' last':''}" data-msg-id="${safe(m.id)}">`;
+        if(!isMe)thread+=lastInGroup?`<img class="chat-avatar" src="${av}" alt="">`:`<span class="chat-avatar-spacer" aria-hidden="true"></span>`;
+        thread+=`<div class="chat-bubble" title="${safe(time(m.at))}">${safe(m.text)}</div>`;
+        thread+=`</div>`;
+        if(isMe && lastMine && m.id===lastMine.id){
+          thread+=`<div class="chat-receipt">${safe(m.state)}</div>`;
+        }
+      });
+      if(typing){
+        thread+=`<div class="chat-row them gap-top last"><img class="chat-avatar" src="${vaduAvatarPath(lastVadu?.avatar||'booth_thought')}" alt=""><div class="chat-bubble chat-typing" aria-label="Vadu is typing"><i></i><i></i><i></i></div></div>`;
+      }
+    }
+    const charLen=Array.from(replyText).length;
+    html=`<section class="chat-shell"><header class="chat-head"><img class="chat-head-av" src="${vaduAvatarPath(lastVadu?.avatar||'booth_heart')}" alt=""><div class="chat-head-meta"><b>Vadu</b><small class="${typing?'is-typing':''}">${safe(liveSub)}</small></div><span class="chat-day-pill">Today</span></header><div class="chat-scroll" aria-live="polite">${thread}</div><div class="chat-composer">${avatarOpen?`<div class="chat-drawer avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}${ideasOpen?`<div class="chat-drawer reply-ideas"><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div></div>`:''}<div class="chat-bar"><button type="button" class="chat-pose-btn" aria-expanded="${avatarOpen}" aria-label="Choose avatar (${safe(poseLabel(replyAvatar))})" onclick="toggleAvatarPicker()"><img src="${avatarPath(replyAvatar)}" alt=""></button><button type="button" class="chat-ideas-btn" aria-expanded="${ideasOpen}" onclick="toggleReplyIdeas()">Ideas</button><textarea id="reply-text" aria-label="Message for Vadu" maxlength="320" rows="1" placeholder="Text Message" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.min(110,Math.max(34,this.scrollHeight))+'px';document.querySelector('.chat-send-btn')?.classList.toggle('ready',!!replyText.trim())">${safe(replyText)}</textarea><button type="button" class="chat-send-btn${replyText.trim()?' ready':''}" aria-label="Send message (${charLen}/160)" onclick="sendReply(this)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div></section>`;
   }else{
     const checks=JSON.parse(Phone.checks()), jaanu=checks.mode==='jaanu';
     const last=d.seen?'Last update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
@@ -226,10 +353,24 @@ function draw(){
 
   }
   if(previous!==html){
+    const prevScroller=main.querySelector('.chat-scroll');
+    const wasAtBottom=!prevScroller||(prevScroller.scrollHeight-prevScroller.scrollTop-prevScroller.clientHeight<64);
+    const prevTop=prevScroller?prevScroller.scrollTop:0;
+    const prevCount=prevScroller?prevScroller.querySelectorAll('[data-msg-id]').length:0;
     const fresh=document.createElement('main');
     fresh.innerHTML=html;
     reconcile(main,fresh);
     previous=html;
+    const nextScroller=main.querySelector('.chat-scroll');
+    if(nextScroller){
+      const nextCount=nextScroller.querySelectorAll('[data-msg-id]').length;
+      if(chatForceScrollBottom || (nextCount>prevCount && wasAtBottom)){
+        nextScroller.scrollTop=nextScroller.scrollHeight;
+        chatForceScrollBottom=false;
+      }else{
+        nextScroller.scrollTop=prevTop;
+      }
+    }
   }
   if(document.querySelector('#cadence-tour'))positionTourSpotlight();
 }
@@ -333,17 +474,13 @@ function dismissNoteAnimated(btn,id){
   anim.onfinish=()=>{delete item.dataset.animating;dismissMacNote(id);};
   anim.oncancel=()=>{delete item.dataset.animating;dismissMacNote(id);};
 }
-function toggleReplyComposer(){
-  if(replyOpen){animatePanelClose('.reply-composer',()=>{replyOpen=false;draw();});return;}
-  replyOpen=true;draw();animatePanelOpen('.reply-composer');
-}
 function toggleAvatarPicker(){
   if(avatarOpen){animatePanelClose('.avatar-picker',()=>{avatarOpen=false;draw();});return;}
-  avatarOpen=true;draw();animatePanelOpen('.avatar-picker');
+  ideasOpen=false;avatarOpen=true;draw();animatePanelOpen('.avatar-picker');
 }
 function toggleReplyIdeas(){
   if(ideasOpen){animatePanelClose('.reply-ideas',()=>{ideasOpen=false;draw();});return;}
-  ideasOpen=true;draw();animatePanelOpen('.reply-ideas');
+  avatarOpen=false;ideasOpen=true;draw();animatePanelOpen('.reply-ideas');
 }
 function selectAvatarPose(pose){
   if(replyAvatar===pose)return;
@@ -418,9 +555,17 @@ function changeTheme(name,el){
   runThemeTransition(()=>{Phone.applyTheme(name);draw();},el);
 }
 function select(i,instant){
-  const changed=tab!==i, direction=instant?0:Math.sign(i-tab);
-  tab=i;moveIndicator();tabs.forEach((b,k)=>b.setAttribute('aria-selected',k===i));draw();
-  if(!instant||changed)window.scrollTo(0,0);
+  const target=typeof i==='number'?(tabs[i]?.dataset.tab||'overview'):i;
+  const changed=tab!==target, direction=instant?0:Math.sign(tabIndex(target)-tabIndex(tab));
+  tab=target;
+  if(tab==='chat'){chatUnread=false;chatForceScrollBottom=true;}
+  moveIndicator();tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));draw();
+  if(tab!=='chat' && (!instant||changed))window.scrollTo(0,0);
+  if(tab==='chat'){
+    const sc=main.querySelector('.chat-scroll');
+    if(sc)sc.scrollTop=sc.scrollHeight;
+    chatForceScrollBottom=false;
+  }
   if(direction&&!reduced.matches){
     main.getAnimations().forEach(a=>a.cancel());
     main.classList.remove('view-enter');void main.offsetWidth;main.classList.add('view-enter');
@@ -429,9 +574,9 @@ function select(i,instant){
     anim.oncancel=()=>main.classList.remove('view-enter');
   }
 }
-tabs.forEach((b,i)=>b.onclick=()=>select(i));
-document.querySelector('.mark').onclick=()=>select(0);
-select(0);setInterval(draw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();});setTimeout(maybeTour,500);
+tabs.forEach(b=>b.onclick=()=>select(b.dataset.tab));
+document.querySelector('.mark').onclick=()=>select('overview');
+select('overview');setInterval(draw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();});setTimeout(maybeTour,500);
 
 function chooseLeaveType(type){
   selectedLeaveType=type;
@@ -445,46 +590,53 @@ function chooseLeaveType(type){
 
 function pickReply(i){
   replyText=replyPresets[i];
+  ideasOpen=false;
   const t=document.querySelector('#reply-text');
-  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.max(78,t.scrollHeight)+'px';}
-  const n=document.querySelector('#reply-count');if(n)n.textContent=Array.from(replyText).length+'/160';
-  if(!reduced.matches)document.querySelector('.reply-input')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.min(110,Math.max(34,t.scrollHeight))+'px';}
+  document.querySelector('.chat-send-btn')?.classList.toggle('ready',!!replyText.trim());
+  draw();
+  if(!reduced.matches)document.querySelector('.chat-bar')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
 }
 function sendReply(btn){
   const t=document.querySelector('#reply-text');
   if(t)replyText=t.value;
+  const trimmed=replyText.replace(/\r\n/g,'\n').replace(/\r/g,'\n').trim();
   if(Phone.sendReply(replyText,replyAvatar)){
+    playChatMsgSound();
+    const lastId=Phone.replyLastId()||('local-'+Date.now());
+    const sent=readLocalJson('cadenceChatSent',[]);
+    sent.push({id:lastId,text:trimmed,avatar:replyAvatar,at:Date.now()});
+    writeLocalJson('cadenceChatSent',sent.slice(-200));
     replyText='';
+    avatarOpen=false;ideasOpen=false;chatForceScrollBottom=true;
     if(t){t.value='';t.style.height='';}
-    const n=document.querySelector('#reply-count');
-    if(n)n.textContent='0/160';
   }
-  if(btn&&!reduced.matches)btn.animate([{transform:'scale(.96)'},{transform:'scale(1.01)'},{transform:'scale(1)'}],{duration:260,easing:'cubic-bezier(.16,1,.3,1)'});
+  if(btn&&!reduced.matches)btn.animate([{transform:'scale(.9)'},{transform:'scale(1.06)'},{transform:'scale(1)'}],{duration:260,easing:'cubic-bezier(.16,1,.3,1)'});
   draw();
 }
 
 const tourSteps={
  jaanu:[
-  [0,'Welcome, Jaanu 💜','See when Vadu is working, free, or expected to start his next call. All times are in IST.'],
-  [0,'Live timers','The stopwatch shows how long Vadu has been on a call or idle. When the stream ends, the estimate shows remaining work.'],
-  [0,'A note for Vadu','Write a message whenever you like, choose an idea, and send emojis. Replies from Vadu appear on Overview.'],
-  [0,'Timeline','Tap a segment to explore the calls and free time in this shift.'],
-  [1,'History','See earlier calls and how long they lasted.'],
-  [2,'Leaves','Explore Vadu’s leave balance, cycle and recorded leave.'],
-  [3,'Alerts & connection','Check notification access, live timer access and battery status.','[data-setting="CONNECTION"] details'],
-  [3,'Finished-call alert','Choose whether finished-call alerts reach you, and whether Vadu’s notes appear.','[data-setting="NOTIFICATIONS"] [data-tour="toggle-free"]'],
-  [3,'Sounds and messages','Preview the finished-call sound, add an MP3 or OGG, and edit the call and free messages.','[data-setting="PERSONAL TOUCHES"] .sound'],
-  [3,'Make it yours','Choose a pastel palette and turn gradients on or off. Add a Cadence widget from your home screen.','[data-setting="APPEARANCE"] .pastel-choice']
+  ['overview','Welcome, Jaanu 💜','See when Vadu is working, free, or expected to start his next call. All times are in IST.'],
+  ['overview','Live timers','The stopwatch shows how long Vadu has been on a call or idle. When the stream ends, the estimate shows remaining work.'],
+  ['overview','Timeline','Tap a segment to explore the calls and free time in this shift.'],
+  ['history','History','See earlier calls and how long they lasted.'],
+  ['leaves','Leaves','Explore Vadu’s leave balance, cycle and recorded leave.'],
+  ['chat','Chat with Vadu 💬','Text Vadu like SMS with emoji and avatars, and see his replies right here. Today’s chat wipes automatically each day.'],
+  ['settings','Alerts & connection','Check notification access, live timer access and battery status.','[data-setting="CONNECTION"] details'],
+  ['settings','Finished-call alert','Choose whether finished-call alerts reach you, and whether Vadu’s messages notify you.','[data-setting="NOTIFICATIONS"] [data-tour="toggle-free"]'],
+  ['settings','Sounds and messages','Preview the finished-call sound, add an MP3 or OGG, and edit the call and free messages.','[data-setting="PERSONAL TOUCHES"] .sound'],
+  ['settings','Make it yours','Choose a pastel palette and turn gradients on or off. Add a Cadence widget from your home screen.','[data-setting="APPEARANCE"] .pastel-choice']
  ],
  vadu:[
-  [0,'Welcome, Vadu','Overview shows your live call or idle timer, next call and timeline in IST.'],
-  [0,'Calls and timeline','See call names and tap timeline segments to inspect your shift.'],
-  [1,'History','Review previous calls and their durations.'],
-  [2,'Leaves','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
-  [3,'Your alerts','Choose Vadu mode for PC call alerts and check connection, notification and battery status.','[data-setting="CONNECTION"] details'],
-  [3,'Call alerts','Call-start alerts are for Vadu mode. Free-time and romantic alerts belong to Jaanu mode.','[data-setting="NOTIFICATIONS"]'],
-  [3,'Themes and widgets','Choose your Cadence palette, then add a widget from your home screen.','[data-setting="APPEARANCE"] .palette'],
-  [0,'Notes from Jaanu 💌','Her notes arrive in your Mac HUD as a thought bubble. Reply there with text and emoji.']
+  ['overview','Welcome, Vadu','Overview shows your live call or idle timer, next call and timeline in IST.'],
+  ['overview','Calls and timeline','See call names and tap timeline segments to inspect your shift.'],
+  ['history','History','Review previous calls and their durations.'],
+  ['leaves','Leaves','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
+  ['settings','Your alerts','Choose Vadu mode for PC call alerts and check connection, notification and battery status.','[data-setting="CONNECTION"] details'],
+  ['settings','Call alerts','Call-start alerts are for Vadu mode. Free-time and romantic alerts belong to Jaanu mode.','[data-setting="NOTIFICATIONS"]'],
+  ['settings','Themes and widgets','Choose your Cadence palette, then add a widget from your home screen.','[data-setting="APPEARANCE"] .palette'],
+  ['overview','Chat from Jaanu 💌','Her messages arrive in your Mac HUD chat window like SMS. Reply there anytime.']
  ]
 };
 let tourIndex=0,tourMode='';
@@ -493,10 +645,10 @@ function startTour(){tourReturnFocus=document.activeElement;tourMode=Phone.mode(
 function findTourTarget(step){
  const title=step[1];
  if(step[3])return document.querySelector(step[3]);
- if(title.includes('note for Vadu'))return document.querySelector('.reply-box');
+ if(step[0]==='chat')return document.querySelector('nav button[data-tab="chat"]');
  if(title.includes('Timeline')||title.includes('timeline'))return document.querySelector('.track')||document.querySelector('.phone-timeline');
  if(title.includes('timer')||title.includes('timers'))return document.querySelector('.metric');
- return document.querySelector(`nav button:nth-child(${step[0]+1})`);
+ return document.querySelector(`nav button[data-tab="${step[0]}"]`);
 }
 function positionTourSpotlight(){
  const el=document.querySelector('#cadence-tour');

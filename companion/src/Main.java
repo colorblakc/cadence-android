@@ -34,6 +34,8 @@ public class Main extends Activity {
     private final ExecutorService leaveWorker=Executors.newSingleThreadExecutor();
     private final Handler foregroundHandler=new Handler(Looper.getMainLooper());
     private boolean resumed=false;
+    static volatile boolean foreground=false;
+    private volatile String pendingTab="";
     private final Runnable foregroundRefresh=new Runnable(){
         @Override public void run(){
             if(!resumed)return;
@@ -94,6 +96,9 @@ public class Main extends Activity {
         viewport.requestApplyInsets();
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
+        String initialTab=getIntent()!=null?getIntent().getStringExtra("tab"):null;
+        if(initialTab!=null && !initialTab.isEmpty())pendingTab=initialTab;
+        Sounds.chatChannel(this);
         PushService.register(this);
         Updater.cleanupInstalled(this);
         try{UpdateJob.schedule(this);}catch(RuntimeException ignored){}
@@ -105,6 +110,7 @@ public class Main extends Activity {
     @Override protected void onResume(){
         super.onResume();
         resumed=true;
+        foreground=true;
         if(prefs.getBoolean("run",false))syncMonitoring();
         if(prefs.contains("code"))flushPendingReplies(this);
         foregroundHandler.removeCallbacks(foregroundRefresh);
@@ -112,6 +118,7 @@ public class Main extends Activity {
     }
     @Override protected void onPause(){
         resumed=false;
+        foreground=false;
         foregroundHandler.removeCallbacks(foregroundRefresh);
         super.onPause();
     }
@@ -124,6 +131,8 @@ public class Main extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if(intent.getBooleanExtra("update",false))Updater.check(this,true);
+        String targetTab=intent.getStringExtra("tab");
+        if(targetTab!=null && !targetTab.isEmpty())pendingTab=targetTab;
     }
     @JavascriptInterface public String checks(){
         try {
@@ -466,6 +475,13 @@ public class Main extends Activity {
     }
     @JavascriptInterface public String replyStatus(){return prefs.getString("replyStatus","");}
     @JavascriptInterface public String replyLastId(){return prefs.getString("replyLastId","");}
+    @JavascriptInterface public void playChatSound(){Sounds.playChat(this);}
+    @JavascriptInterface public String pendingReplies(){
+        synchronized(REPLY_LOCK){return readPendingReplies(prefs).toString();}
+    }
+    @JavascriptInterface public String consumeOpenTab(){
+        String t=pendingTab;pendingTab="";return t==null?"":t;
+    }
     @JavascriptInterface public boolean sendReply(String text,String avatar){
         if(!"jaanu".equals(mode()))return false;
         String value=text==null?"":text.replace("\r\n","\n").replace("\r","\n").trim();
@@ -576,5 +592,5 @@ public class Main extends Activity {
             flushPendingReplies(this);
         });
     }
-    public void onDestroy(){resumed=false; foregroundHandler.removeCallbacks(foregroundRefresh); page.destroy(); super.onDestroy();}
+    public void onDestroy(){resumed=false; foreground=false; foregroundHandler.removeCallbacks(foregroundRefresh); page.destroy(); super.onDestroy();}
 }
