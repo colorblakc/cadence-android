@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
@@ -36,6 +37,8 @@ public class Main extends Activity {
     private boolean resumed=false;
     static volatile boolean foreground=false;
     private volatile String pendingTab="";
+    private String pendingBackupJson=null;
+    private String pendingBackupName="cadence-backup.json";
     private final Runnable foregroundRefresh=new Runnable(){
         @Override public void run(){
             if(!resumed)return;
@@ -219,6 +222,15 @@ public class Main extends Activity {
     }
     @JavascriptInterface public void dismissChecklist(){prefs.edit().putBoolean("hideChecklistReminder",true).apply();}
     @JavascriptInterface public boolean adminPaired(){return prefs.contains("adminCode");}
+    private static String formatCommandStatus(String rawStatus){
+        if("added".equals(rawStatus))return "Leave added to Cadence.";
+        if("exists".equals(rawStatus))return "That date already has an entry in Cadence.";
+        if("deleted".equals(rawStatus))return "Moved entry to deletion history.";
+        if("restored".equals(rawStatus))return "Restored entry from history.";
+        if("missing".equals(rawStatus))return "No entry found for that date.";
+        if("saved".equals(rawStatus))return "Saved to Cadence.";
+        return "Updated in Cadence.";
+    }
     @JavascriptInterface public String leaveStatus(){
         String id=prefs.getString("leavePending", "");
         if(!id.isEmpty())try{
@@ -226,17 +238,63 @@ public class Main extends Activity {
             if(results!=null)for(int i=0;i<results.length();i++){
                 JSONObject result=results.optJSONObject(i);
                 if(result!=null && id.equals(result.optString("id"))){
-                    String status="added".equals(result.optString("status"))?"Leave added to Cadence.":"That date already has an entry in Cadence.";
-                    prefs.edit().remove("leavePending").putString("leaveStatus",status).apply();return status;
+                    String rawStatus=result.optString("status");
+                    String status=formatCommandStatus(rawStatus);
+                    prefs.edit().remove("leavePending").putString("leaveStatus",status).putString("leaveLastResult",rawStatus).apply();
+                    return status;
                 }
             }
         }catch(Exception ignored){}
         return prefs.getString("leaveStatus","");
     }
+    @JavascriptInterface public String commandState(){
+        String status=leaveStatus();
+        boolean pending=!prefs.getString("leavePending","").isEmpty();
+        String lastResult=prefs.getString("leaveLastResult","");
+        try{
+            return new JSONObject()
+                .put("pending",pending)
+                .put("status",status)
+                .put("lastResult",lastResult)
+                .toString();
+        }catch(Exception e){
+            return "{\"pending\":false,\"status\":\"\",\"lastResult\":\"\"}";
+        }
+    }
     @JavascriptInterface public void setAdminCode(String code){
         String value=code.trim();
         if(!value.matches("[A-Za-z0-9_-]{43}")){prefs.edit().putString("leaveStatus","Enter the full editing code.").apply();return;}
         prefs.edit().putString("adminCode",value).putString("leaveStatus","Editing code saved.").apply();
+    }
+    private void enqueueCommand(String code,String admin,String id,JSONObject payload){
+        prefs.edit().putString("leavePending",id).remove("leaveLastResult").putString("leaveStatus","Sending…").apply();
+        leaveWorker.execute(()->{
+            HttpURLConnection conn=null;
+            try{
+                byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
+                Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
+                aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
+                JSONObject envelope=new JSONObject()
+                    .put("iv",Base64.encodeToString(iv,Base64.NO_WRAP))
+                    .put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP));
+                conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/commands").openConnection();
+                conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
+                conn.setRequestProperty("Authorization","Bearer "+admin);conn.setRequestProperty("Content-Type","application/json");
+                try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes(StandardCharsets.UTF_8));}
+                if(conn.getResponseCode()==403){
+                    SharedPreferences.Editor ed=prefs.edit().remove("adminCode").putString("leaveStatus","Editing code rejected. Enter it again.");
+                    if(id.equals(prefs.getString("leavePending","")))ed.remove("leavePending");
+                    ed.apply();
+                    return;
+                }
+                if(conn.getResponseCode()!=201)throw new java.io.IOException();
+                prefs.edit().putString("leavePending",id).putString("leaveStatus","Sent. Waiting for Mac to save…").apply();
+            }catch(Exception e){
+                SharedPreferences.Editor ed=prefs.edit().putString("leaveStatus","Could not send. Check the connection and try again.");
+                if(id.equals(prefs.getString("leavePending","")))ed.remove("leavePending");
+                ed.apply();
+            }finally{if(conn!=null)conn.disconnect();}
+        });
     }
     @JavascriptInterface public void addLeave(String day,String type,String note){
         if(!"vadu".equals(mode()))return;
@@ -246,25 +304,34 @@ public class Main extends Activity {
             prefs.edit().putString("leaveStatus","Check the date, note and editing code.").apply();return;
         }
         String id=UUID.randomUUID().toString();
-        prefs.edit().putString("leaveStatus","Sending…").apply();
-        leaveWorker.execute(()->{
-            HttpURLConnection conn=null;
-            try{
-                JSONObject payload=new JSONObject().put("id",id).put("day",day).put("type",type).put("note",note);
-                byte[] iv=new byte[12];new SecureRandom().nextBytes(iv);
-                Cipher aes=Cipher.getInstance("AES/GCM/NoPadding");
-                aes.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(Relay.digest(code),"AES"),new GCMParameterSpec(128,iv));
-                JSONObject envelope=new JSONObject().put("iv",Base64.encodeToString(iv,Base64.NO_WRAP)).put("data",Base64.encodeToString(aes.doFinal(payload.toString().getBytes("UTF-8")),Base64.NO_WRAP));
-                conn=(HttpURLConnection)new URL("https://cadence.wisdumdum.com/commands").openConnection();
-                conn.setConnectTimeout(10000);conn.setReadTimeout(10000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("PUT");conn.setDoOutput(true);
-                conn.setRequestProperty("Authorization","Bearer "+admin);conn.setRequestProperty("Content-Type","application/json");
-                try(OutputStream out=conn.getOutputStream()){out.write(envelope.toString().getBytes("UTF-8"));}
-                if(conn.getResponseCode()==403){prefs.edit().remove("adminCode").putString("leaveStatus","Editing code rejected. Enter it again.").apply();return;}
-                if(conn.getResponseCode()!=201)throw new java.io.IOException();
-                prefs.edit().putString("leavePending",id).putString("leaveStatus","Sent. Waiting for the Mac to save it…").apply();
-            }catch(Exception e){prefs.edit().putString("leaveStatus","Could not send. Check the connection and try again.").apply();}
-            finally{if(conn!=null)conn.disconnect();}
-        });
+        try{
+            JSONObject payload=new JSONObject().put("id",id).put("day",day).put("type",type).put("note",note);
+            enqueueCommand(code,admin,id,payload);
+        }catch(Exception e){
+            prefs.edit().putString("leaveStatus","Could not build command.").apply();
+        }
+    }
+    @JavascriptInterface public void sendCommand(String jsonPayload){
+        if(!"vadu".equals(mode()))return;
+        String code=prefs.getString("code",""), admin=prefs.getString("adminCode","");
+        if(code.isEmpty() || admin.isEmpty()){
+            prefs.edit().putString("leaveStatus","Check pairing and editing code.").apply();
+            return;
+        }
+        try{
+            JSONObject payload=new JSONObject(jsonPayload==null?"":jsonPayload);
+            String action=payload.isNull("action")?"":payload.optString("action","").trim();
+            if(action.isEmpty()){
+                prefs.edit().putString("leaveStatus","Missing command action.").apply();
+                return;
+            }
+            String id=UUID.randomUUID().toString();
+            payload.put("id",id);
+            payload.put("action",action);
+            enqueueCommand(code,admin,id,payload);
+        }catch(Exception e){
+            prefs.edit().putString("leaveStatus","Invalid command payload.").apply();
+        }
     }
     private static JSONArray readJsonArray(SharedPreferences prefs,String key){
         try{return new JSONArray(prefs.getString(key,"[]"));}
@@ -534,11 +601,53 @@ public class Main extends Activity {
             .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
             .putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/mpeg","audio/mp3","audio/ogg","application/ogg","audio/x-ogg"}),714));
     }
+    private void shareBackupFallback(String jsonText,String title){
+        pendingBackupJson=null;
+        Intent share=new Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT,title)
+            .putExtra(Intent.EXTRA_TEXT,jsonText);
+        try{
+            startActivity(Intent.createChooser(share,"Export backup"));
+        }catch(RuntimeException ignored){}
+    }
+    @JavascriptInterface public void exportBackup(String jsonText,String filename){
+        if(jsonText==null)return;
+        final String safeName=(filename==null||filename.trim().isEmpty())?"cadence-backup.json":filename.trim();
+        runOnUiThread(()->{
+            pendingBackupJson=jsonText;
+            pendingBackupName=safeName;
+            Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE,safeName);
+            try{
+                startActivityForResult(intent,715);
+            }catch(RuntimeException e){
+                shareBackupFallback(jsonText,safeName);
+            }
+        });
+    }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         if(request==713)Updater.resumeInstall(this);
         if(request==714 && result==RESULT_OK && data!=null && data.getData()!=null)
             Sounds.select(this,data.getData());
+        if(request==715){
+            String payload=pendingBackupJson;
+            String title=pendingBackupName;
+            pendingBackupJson=null;
+            if(result==RESULT_OK && data!=null && data.getData()!=null && payload!=null){
+                try(OutputStream out=getContentResolver().openOutputStream(data.getData())){
+                    if(out==null)throw new java.io.IOException("Unable to open output stream");
+                    out.write(payload.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    Toast.makeText(this,"Backup exported",Toast.LENGTH_SHORT).show();
+                }catch(Exception e){
+                    shareBackupFallback(payload,title);
+                }
+            }
+        }
     }
     void start(){ startForegroundService(new Intent(this,Monitor.class)); }
     void syncMonitoring(){

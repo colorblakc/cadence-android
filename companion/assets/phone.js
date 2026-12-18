@@ -2,7 +2,8 @@ const soundThumb=name=>name==='Well well well'?'<img class="sound-thumb" src="we
 const themeColors={rainbow:['#ffadad','#ffd6a5','#fdffb6','#caffbf','#9bf6ff','#a0c4ff','#bdb2ff','#ffc6ff','#fffffc'],dreams:['#ff99c8','#fcf6bd','#d0f4de','#a9def9','#e4c1f9'],lavender:['#fdc5f5','#f7aef8','#b388eb','#8093f1','#72ddf7'],cucumber:['#f4ffbf','#eaffbf','#dfffbf','#bfffbf','#bfffdf','#bffff3','#bfffff','#bff3ff','#bfeaff'],spectrum:['#6ea8ff','#b49cff','#34c77b'],aurora:['#c98bff','#5fd4f0','#b5ef4a'],ember:['#ff8a3d','#ff5f57','#3ddc84'],lagoon:['#2dd4bf','#60a5fa','#a3e635']};
 const themeStripe=key=>'linear-gradient(90deg,'+themeColors[key].map((color,i,all)=>color+' '+(100*i/all.length)+'% '+(100*(i+1)/all.length)+'%').join(',')+')';
 let replyText='',replyCategory='love',replyAvatar='booth_heart',avatarOpen=false,ideasOpen=false;
-let chatBootstrapped=false,chatUnread=false,chatForceScrollBottom=false;
+let chatBootstrapped=false,chatUnread=false,chatUnreadCount=0,chatForceScrollBottom=false;
+let vaduDashForceRender=false,vaduLastTab='',vaduLastDataJson='';
 const sentSeenMacNotes=new Set();
 function markNotesSeen(ids){
   if(typeof Phone.markMacRepliesSeen!=='function')return;
@@ -12,11 +13,14 @@ function markNotesSeen(ids){
   Phone.markMacRepliesSeen(JSON.stringify(fresh));
 }
 const avatarPoses=['corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'];
+const CHIBI_AVATARS=['booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'];
 const poseLabel=p=>p.replace('booth_','').replace('_',' ');
 function vaduAvatarPath(p){const pose=avatarPoses.includes(p)?p:'booth_heart';return 'avatars/vadu_'+pose+(pose.startsWith('booth_')?'.png':'.svg')}
 function avatarPath(p){return 'avatars/jaanu_'+p+(p.startsWith('booth_')?'.png':'.svg')}
 function readLocalJson(key,fallback){try{const raw=localStorage.getItem(key);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}}
 function writeLocalJson(key,val){try{localStorage.setItem(key,JSON.stringify(val));}catch(e){}}
+function getChatSeenAt(){try{return Number(localStorage.getItem('cadenceChatSeenAt')||0)||0;}catch(e){return 0;}}
+function setChatSeenAt(ts){try{localStorage.setItem('cadenceChatSeenAt',String(Number(ts)||0));}catch(e){}}
 function ensureChatDay(t){
   const k=String(shift(t));
   let prev='';
@@ -27,18 +31,43 @@ function ensureChatDay(t){
       localStorage.removeItem('cadenceChatSent');
       localStorage.removeItem('cadenceChatKnownIn');
       localStorage.removeItem('dismissedMacNotes');
+      localStorage.setItem('cadenceChatSeenAt','0');
     }catch(e){}
     sentSeenMacNotes.clear();
     chatUnread=false;
+    chatUnreadCount=0;
   }
   return Number(k);
 }
 function playChatMsgSound(){
   try{if(typeof Phone.playChatSound==='function'){Phone.playChatSound();return;}}catch(e){}
 }
-const replyPresets=['Vadu, waiting for you 🥺','Vadu darling, come back soon 💕','Majha baal, I miss you 🫶','Bacchu, take your time ❤️','Bhondu, you owe me cuddles 😤💕','Golya, I’m thinking of you 🥰','Motu, come to me when you’re free 🤍','I miss you so much, Vadu 🥺❤️','Missing you extra today, bacchu 🫂','Can’t wait to see you, majha baal 💕','Don’t talk to me right now.','Fine, do your work, laters.','I’m a little upset. Let’s talk later.'];
+const CHAT_SUGGESTIONS={
+  love:[
+    {i:0,text:'Vadu, waiting for you 🥺'},
+    {i:1,text:'Vadu darling, come back soon 💕'},
+    {i:2,text:'Majha baal, I miss you 🫶'},
+    {i:3,text:'Bacchu, take your time ❤️'},
+    {i:4,text:'Bhondu, you owe me cuddles 😤💕'},
+    {i:5,text:'Golya, I’m thinking of you 🥰'},
+    {i:6,text:'Motu, come to me when you’re free 🤍'}
+  ],
+  miss:[
+    {i:7,text:'I miss you so much, Vadu 🥺❤️'},
+    {i:8,text:'Missing you extra today, bacchu 🫂'},
+    {i:9,text:'Can’t wait to see you, majha baal 💕'}
+  ],
+  upset:[
+    {i:10,text:'Don’t talk to me right now.'},
+    {i:11,text:'Fine, do your work, laters.'},
+    {i:12,text:'I’m a little upset. Let’s talk later.'}
+  ]
+};
+const replyPresets=[...CHAT_SUGGESTIONS.love,...CHAT_SUGGESTIONS.miss,...CHAT_SUGGESTIONS.upset].map(x=>x.text);
 let selectedLeaveType='paid_leave';
-const main=document.querySelector('main'), frame=document.querySelector('.frame'), tabs=[...document.querySelectorAll('nav button[data-tab]')];
+const main=document.querySelector('main'), frame=document.querySelector('.frame'), navEl=document.querySelector('nav.tabs');
+const vaduDashPanel=document.getElementById('vaduDashPanel'), jaanuChatFab=document.getElementById('jaanuChatFab'), jaanuChatFabBadge=document.getElementById('jaanuChatFabBadge');
+let tabs=[...document.querySelectorAll('nav button[data-tab]')];
 let tab='overview', previous='', checklistOpen=false, settingsPage='', soundOpen=false,tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false;
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -101,21 +130,64 @@ function reconcile(node,fresh){
   while(node.childNodes.length>children.length)node.lastChild.remove();
 }
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+const NAV_SETTINGS_SVG='<svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true"><path d="M5 16q2-2 2-7a5 5 0 0 1 10 0q0 5 2 7v1H5zM10 20q2 2 4 0"/></svg>';
 function tabIndex(name){return tabs.findIndex(b=>b.dataset.tab===name);}
-function syncTabChrome(){
-  const jaanu=Phone.mode()==='jaanu';
-  const chatBtn=tabs.find(b=>b.dataset.tab==='chat');
-  if(chatBtn){
-    chatBtn.hidden=!jaanu;
-    const dot=chatBtn.querySelector('.tab-dot');
-    if(dot)dot.hidden=!chatUnread;
+function renderModeTabs(mode){
+  if(!navEl || navEl.dataset.mode===mode)return;
+  navEl.dataset.mode=mode;
+  if(mode==='vadu'){
+    navEl.innerHTML=`<button data-tab="overview">Overview</button><button data-tab="calls">Calls</button><button data-tab="month">Month</button><button data-tab="season">Season</button><button data-tab="leave">Leave</button><button data-tab="settings" aria-label="Settings">${NAV_SETTINGS_SVG}</button>`;
+  }else{
+    navEl.innerHTML=`<button data-tab="overview">Overview</button><button data-tab="chat" class="tab-chat">Chat<i class="tab-dot" hidden></i></button><button data-tab="history">History</button><button data-tab="leaves">Leaves</button><button data-tab="settings" aria-label="Settings">${NAV_SETTINGS_SVG}</button>`;
   }
-  if(!jaanu && tab==='chat')tab='overview';
-  frame?.classList.toggle('is-chat',tab==='chat');
+  tabs=[...navEl.querySelectorAll('button[data-tab]')];
+  tabs.forEach(b=>{b.onclick=()=>select(b.dataset.tab);});
+}
+function updateChatBadge(count){
+  const n=Math.max(0,Number(count)||0);
+  chatUnreadCount=n;
+  chatUnread=n>0;
+  const label=n>99?'99+':String(n);
+  const chatBtn=tabs.find(b=>b.dataset.tab==='chat');
+  const dot=chatBtn?.querySelector('.tab-dot');
+  if(dot){
+    dot.hidden=n===0;
+    dot.textContent=n>0?label:'';
+  }
+  if(jaanuChatFabBadge){
+    jaanuChatFabBadge.hidden=n===0;
+    jaanuChatFabBadge.textContent=n>0?label:'';
+  }
+  if(jaanuChatFab){
+    jaanuChatFab.setAttribute('aria-label',n>0?`Chat with Vadu (${label} unread)`:'Chat with Vadu');
+  }
+}
+function syncChatFab(isPairing){
+  if(!jaanuChatFab)return;
+  const show=Phone.mode()==='jaanu'&&tab==='overview'&&!settingsPage&&!isPairing;
+  jaanuChatFab.hidden=!show;
+  main?.classList.toggle('has-chat-fab',show);
+}
+if(jaanuChatFab){
+  jaanuChatFab.onclick=()=>select('chat');
+}
+function syncTabChrome(){
+  const mode=Phone.mode()==='vadu'?'vadu':'jaanu';
+  renderModeTabs(mode);
+  if(!tabs.some(b=>b.dataset.tab===tab))tab='overview';
+  tabs.forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));
+  updateChatBadge(mode==='jaanu'?chatUnreadCount:0);
+  const isChat=mode==='jaanu'&&tab==='chat';
+  frame?.classList.toggle('is-chat',isChat);
+  main?.classList.add('screen');
+  main?.classList.toggle('chat-full',isChat);
+  if(frame)frame.dataset.tab=tab;
 }
 function moveIndicator(){
   syncTabChrome();
-  const el=tabs.find(b=>b.dataset.tab===tab && !b.hidden)||tabs[0],nav=el.parentElement,style=nav.style;
+  const el=tabs.find(b=>b.dataset.tab===tab && !b.hidden)||tabs[0];
+  if(!el)return;
+  const nav=el.parentElement,style=nav.style;
   style.setProperty('--left',el.offsetLeft+'px');
   style.setProperty('--width',el.offsetWidth+'px');
   if(!nav.dataset.ready)requestAnimationFrame(()=>{nav.dataset.ready='1';});
@@ -183,26 +255,125 @@ function handleIncomingChatEvents(d,todayShift){
   if(hasNew){
     writeLocalJson('cadenceChatKnownIn',[...known].slice(-200));
     if(!document.hidden)playChatMsgSound();
-    if(tab!=='chat')chatUnread=true;
   }
+}
+function renderReceiptIcon(state){
+  const s=String(state||'');
+  if(s==='Sending…'||s.startsWith('Waiting')){
+    return '<svg class="rcpt-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.2"/></svg>';
+  }
+  if(s.startsWith('Could not')||s==='Check pairing code'){
+    return '<svg class="rcpt-ico is-err" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.3M8 10.8h.01"/></svg>';
+  }
+  if(s==='Delivered'||s==='Seen'||s.startsWith('Read')){
+    return '<svg class="rcpt-ico" viewBox="0 0 20 14" width="15" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 7.5 5 11l7-8"/><path d="M7.5 7.5 11 11l7-8"/></svg>';
+  }
+  return '<svg class="rcpt-ico" viewBox="0 0 16 14" width="12" height="11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7.5 6 11l8-8"/></svg>';
+}
+function vaduBridge(){
+  if(typeof App!=='undefined'&&App)return App;
+  if(typeof Phone!=='undefined'&&Phone)return Phone;
+  return null;
 }
 function draw(){
   now=Date.now();
+  const mode=Phone.mode()==='vadu'?'vadu':'jaanu';
   if(typeof Phone.consumeOpenTab==='function'){
     const openTab=Phone.consumeOpenTab();
-    if(openTab && Phone.mode()==='jaanu' && tab!==openTab){select(openTab,true);return;}
+    const validTabs=mode==='vadu'?['overview','calls','month','season','leave','settings']:['overview','chat','history','leaves','settings'];
+    if(openTab && validTabs.includes(openTab) && tab!==openTab){select(openTab,true);return;}
   }
   const today=ensureChatDay(now);
   syncTabChrome();
   document.documentElement.dataset.theme=Phone.theme();
-  document.documentElement.dataset.mode=Phone.mode();
+  document.documentElement.dataset.mode=mode;
   document.documentElement.dataset.pastel=Phone.jaanuTheme();
-  document.documentElement.dataset.classic=Phone.mode()==='jaanu'&&Phone.gradients()?Phone.jaanuClassic():'';
+  document.documentElement.dataset.classic=mode==='jaanu'&&Phone.gradients()?Phone.jaanuClassic():'';
   document.documentElement.dataset.gradients=Phone.gradients()?'on':'off';
-  const d=JSON.parse(Phone.data()), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
+  const rawData=Phone.data(), d=JSON.parse(rawData), status=Phone.status(), live=status==='Live'&&now-d.seen<45000;
   handleIncomingChatEvents(d,today);
+  const chatMsgs=mode==='jaanu'?collectChatMessages(d,today):[];
+  if(mode==='jaanu'){
+    if(tab==='chat' && !document.hidden){
+      const maxVaduAt=chatMsgs.reduce((acc,m)=>m.from==='vadu'&&m.at>acc?m.at:acc,0);
+      if(maxVaduAt>getChatSeenAt())setChatSeenAt(maxVaduAt);
+      updateChatBadge(0);
+    }else{
+      const seenAt=getChatSeenAt();
+      updateChatBadge(chatMsgs.filter(m=>m.from==='vadu'&&m.at>seenAt).length);
+    }
+  }else{
+    updateChatBadge(0);
+  }
   syncTabChrome();
   const pairing=status==='Pair with Cadence'||status==='Enter new pairing code'||status==='Check pairing code'||status==='Enter the full pairing code';
+  syncChatFab(pairing);
+  const hasVaduDash=mode==='vadu'&&tab!=='settings'&&window.VaduDashboard&&typeof window.VaduDashboard.render==='function';
+  if(hasVaduDash && vaduDashPanel){
+    main.hidden=true;
+    vaduDashPanel.hidden=false;
+    const ae=document.activeElement;
+    const typingInVadu=Boolean(ae && vaduDashPanel.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName));
+    const shouldRender=vaduDashForceRender || vaduLastTab!==tab || vaduLastDataJson!==rawData || (tab==='overview' && !typingInVadu);
+    if(shouldRender && !(typingInVadu && !vaduDashForceRender && vaduLastTab===tab)){
+      vaduDashForceRender=false;
+      vaduLastTab=tab;
+      vaduLastDataJson=rawData;
+      const br=vaduBridge();
+      const adminPaired=Boolean(br&&typeof br.adminPaired==='function'?br.adminPaired():(typeof Phone.adminPaired==='function'?Phone.adminPaired():false));
+      let commandState='';
+      if(br&&typeof br.commandState==='function'){
+        try{
+          const rawState=br.commandState();
+          commandState=typeof rawState==='string'&&rawState.trim().startsWith('{')?JSON.parse(rawState):rawState;
+        }catch(e){commandState='';}
+      }else if(typeof Phone.leaveStatus==='function'){
+        commandState=Phone.leaveStatus();
+      }
+      window.VaduDashboard.render(vaduDashPanel,d,tab,{
+        adminPaired,
+        commandState,
+        onRequestAdmin:code=>{
+          const b=vaduBridge();
+          if(b&&typeof b.setAdminCode==='function')b.setAdminCode(code);
+          else if(typeof Phone.setAdminCode==='function')Phone.setAdminCode(code);
+          vaduDashForceRender=true;
+          draw();
+        },
+        onSendCommand:cmd=>{
+          const b=vaduBridge();
+          const json=typeof cmd==='string'?cmd:JSON.stringify(cmd);
+          if(b&&typeof b.sendCommand==='function')b.sendCommand(json);
+          else if(typeof Phone.sendCommand==='function')Phone.sendCommand(json);
+          else if(cmd&&typeof cmd==='object'&&typeof Phone.addLeave==='function'&&cmd.day&&cmd.type){
+            Phone.addLeave(cmd.day,cmd.type,cmd.note||'');
+          }
+          vaduDashForceRender=true;
+          draw();
+        },
+        onExportBackup:(json,fn)=>{
+          const b=vaduBridge();
+          if(b&&typeof b.exportBackup==='function')return b.exportBackup(json,fn);
+          if(typeof Phone.exportBackup==='function')return Phone.exportBackup(json,fn);
+          try{
+            const blob=new Blob([typeof json==='string'?json:JSON.stringify(json,null,2)],{type:'application/json'});
+            const url=URL.createObjectURL(blob);
+            const a=document.createElement('a');
+            a.href=url;a.download=fn||'cadence-backup.json';
+            document.body.appendChild(a);a.click();a.remove();
+            setTimeout(()=>URL.revokeObjectURL(url),1000);
+            return true;
+          }catch(e){return null;}
+        },
+        onTabChange:nextTab=>select(nextTab)
+      });
+    }
+    if(document.querySelector('#cadence-tour'))positionTourSpotlight();
+    return;
+  }
+  if(vaduDashPanel)vaduDashPanel.hidden=true;
+  main.hidden=false;
+  vaduLastTab='';
   const pairForm=()=>`<div class="pair-inline"><b>Connect to Cadence</b><small>${status==='Check pairing code'?'That pairing code could not be verified. Enter it again.':status==='Enter the full pairing code'?'Enter the full pairing code.':'Enter your private pairing code.'}</small><input id="pair-code" type="password" autocomplete="off" placeholder="Pairing code" aria-label="Pairing code"><button class="btn steel" onclick="submitPair()">Connect</button></div>`;
   const start=live&&d.start, next=live&&d.next>now?d.next:0;
   const heading=(title,sub)=>`<div class="headline"><div><h1>${title}</h1><div class="sub">${sub}</div></div>${live?'<span class="signal">Live</span>':''}</div>`;
@@ -273,41 +444,50 @@ function draw(){
     }
 
   }else if(tab==='chat'){
-    chatUnread=false;
-    const msgs=collectChatMessages(d,today);
+    const msgs=chatMsgs;
     const vaduIds=msgs.filter(m=>m.from==='vadu').map(m=>m.id);
     if(!document.hidden && vaduIds.length)markNotesSeen(vaduIds);
+    const pendingCount=typeof Phone.pendingReplies==='function'?(()=>{try{return JSON.parse(Phone.pendingReplies()).length;}catch(e){return 0;}})():0;
     const lastVadu=[...msgs].reverse().find(m=>m.from==='vadu');
     const lastMine=[...msgs].reverse().find(m=>m.from==='jaanu');
     const typing=Number(d.vaduTypingUntil)>now;
-    const liveSub=typing?'typing…':live?(start?'On call':'Free now'):'Today · clears 5 AM IST';
+    const liveSub=typing?'Vadu is typing…':live?(start?'On a call':'Free now'):(status==='Live'?'Waiting for update':status==='Connecting…'?'Reconnecting…':status);
     let thread='';
     if(!msgs.length && !typing){
-      thread=`<div class="chat-empty"><img src="${vaduAvatarPath('booth_heart')}" alt=""><b>Vadu 💜</b><small>Today’s messages appear here like SMS and clear automatically at 5:00 AM IST.</small></div>`;
+      thread=`<div class="chat-empty"><img src="${vaduAvatarPath('booth_heart')}" alt=""><b>Vadu 💜</b><small>Today’s messages appear here and clear automatically at 5:00 AM IST.</small></div>`;
     }else{
       let lastDividerAt=0;
+      let lastDateLabel='';
       msgs.forEach((m,i)=>{
         const prev=msgs[i-1], nextM=msgs[i+1];
-        const showDivider=!prev || m.at-lastDividerAt>15*60000;
-        if(showDivider){lastDividerAt=m.at;thread+=`<div class="chat-time-divider">${safe(time(m.at))}</div>`;}
-        const firstInGroup=!prev || prev.from!==m.from || showDivider || (m.at-prev.at>2*60000);
+        const dateLabel=shift(m.at)===today?'Today':ist(m.at,{day:'numeric',month:'long'});
+        if(dateLabel!==lastDateLabel){
+          lastDateLabel=dateLabel;
+          lastDividerAt=m.at;
+          thread+=`<div class="chat-date-pill"><span>${safe(dateLabel)}</span></div>`;
+        }else if(m.at-lastDividerAt>15*60000){
+          lastDividerAt=m.at;
+          thread+=`<div class="chat-time-divider"><span>${safe(time(m.at))}</span></div>`;
+        }
+        const firstInGroup=!prev || prev.from!==m.from || (m.at-prev.at>2*60000);
         const lastInGroup=!nextM || nextM.from!==m.from || (nextM.at-m.at>2*60000);
         const isMe=m.from==='jaanu';
         const av=isMe?avatarPath(m.avatar):vaduAvatarPath(m.avatar);
+        const showReceiptText=isMe && ((lastMine && m.id===lastMine.id) || m.state==='Sending…' || m.state.startsWith('Waiting') || m.state.startsWith('Could not') || m.state==='Check pairing code');
+        const isSeen=isMe && (m.state==='Seen' || m.state.startsWith('Read'));
         thread+=`<div class="chat-row ${isMe?'me':'them'}${firstInGroup?' gap-top':''}${lastInGroup?' last':''}" data-msg-id="${safe(m.id)}">`;
         if(!isMe)thread+=lastInGroup?`<img class="chat-avatar" src="${av}" alt="">`:`<span class="chat-avatar-spacer" aria-hidden="true"></span>`;
-        thread+=`<div class="chat-bubble" title="${safe(time(m.at))}">${safe(m.text)}</div>`;
+        thread+=`<div class="chat-bubble"><div class="chat-bubble-text">${safe(m.text)}</div><div class="chat-bubble-meta">${isMe?`<img class="chat-mini-av" src="${av}" alt="">`:''}<span class="chat-bubble-time">${safe(time(m.at))}</span>${isMe?`<span class="chat-bubble-receipt${isSeen?' is-seen':''}" aria-label="${safe(m.state)}">${renderReceiptIcon(m.state)}${showReceiptText?`<span class="chat-receipt-text">${safe(m.state)}</span>`:''}</span>`:''}</div></div>`;
         thread+=`</div>`;
-        if(isMe && lastMine && m.id===lastMine.id){
-          thread+=`<div class="chat-receipt">${safe(m.state)}</div>`;
-        }
       });
       if(typing){
         thread+=`<div class="chat-row them gap-top last"><img class="chat-avatar" src="${vaduAvatarPath(lastVadu?.avatar||'booth_thought')}" alt=""><div class="chat-bubble chat-typing" aria-label="Vadu is typing"><i></i><i></i><i></i></div></div>`;
       }
     }
     const charLen=Array.from(replyText).length;
-    html=`<section class="chat-shell"><header class="chat-head"><img class="chat-head-av" src="${vaduAvatarPath(lastVadu?.avatar||'booth_heart')}" alt=""><div class="chat-head-meta"><b>Vadu</b><small class="${typing?'is-typing':''}">${safe(liveSub)}</small></div><span class="chat-day-pill">Today</span></header><div class="chat-scroll" aria-live="polite">${thread}</div><div class="chat-composer">${avatarOpen?`<div class="chat-drawer avatar-picker" role="group" aria-label="Choose an avatar">${avatarPoses.map(p=>`<button type="button" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><small>${safe(poseLabel(p))}</small></button>`).join('')}</div>`:''}${ideasOpen?`<div class="chat-drawer reply-ideas"><div class="reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">A little upset</button></div><div class="reply-presets">${replyPresets.map((v,i)=>({v,i})).filter(x=>replyCategory==='love'?x.i<7:replyCategory==='miss'?x.i>=7&&x.i<10:x.i>=10).map(x=>`<button type="button" onclick="pickReply(${x.i})">${safe(x.v)}<span aria-hidden="true">Use</span></button>`).join('')}</div></div>`:''}<div class="chat-bar"><button type="button" class="chat-pose-btn" aria-expanded="${avatarOpen}" aria-label="Choose avatar (${safe(poseLabel(replyAvatar))})" onclick="toggleAvatarPicker()"><img src="${avatarPath(replyAvatar)}" alt=""></button><button type="button" class="chat-ideas-btn" aria-expanded="${ideasOpen}" onclick="toggleReplyIdeas()">Ideas</button><textarea id="reply-text" aria-label="Message for Vadu" maxlength="320" rows="1" placeholder="Text Message" oninput="this.value=Array.from(this.value).slice(0,160).join('');replyText=this.value;this.style.height='auto';this.style.height=Math.min(110,Math.max(34,this.scrollHeight))+'px';document.querySelector('.chat-send-btn')?.classList.toggle('ready',!!replyText.trim())">${safe(replyText)}</textarea><button type="button" class="chat-send-btn${replyText.trim()?' ready':''}" aria-label="Send message (${charLen}/160)" onclick="sendReply(this)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></div></div></section>`;
+    const activeIdeas=CHAT_SUGGESTIONS[replyCategory]||CHAT_SUGGESTIONS.love;
+    const statusPill=pendingCount>0?`${pendingCount} queued`:'Today';
+    html=`<section class="chat-shell"><header class="chat-head"><div class="chat-head-av-wrap"><img class="chat-head-av" src="${vaduAvatarPath(lastVadu?.avatar||'booth_heart')}" alt="">${live?'<i class="chat-head-dot" aria-hidden="true"></i>':''}</div><div class="chat-head-meta"><b>Vadu</b><small class="chat-status-pill${typing?' is-typing':live?' is-live':''}">${safe(liveSub)}</small></div><span class="chat-day-pill${pendingCount>0?' is-queued':''}">${safe(statusPill)}</span></header><div class="chat-scroll" aria-live="polite"><div class="chat-thread">${thread}</div></div><div class="chat-composer">${avatarOpen?`<div class="chat-popover avatar-popover avatar-strip" role="group" aria-label="Choose an avatar"><div class="av-row">${CHIBI_AVATARS.map(p=>`<button type="button" class="av-chip" aria-label="${safe(poseLabel(p))}" aria-pressed="${replyAvatar===p}" data-pose="${p}" onclick="selectAvatarPose(this.dataset.pose)"><img src="${avatarPath(p)}" alt=""><span>${safe(poseLabel(p))}</span></button>`).join('')}</div></div>`:''}${ideasOpen?`<div class="chat-popover ideas-popover ideas-tray"><div class="ideas-cats reply-categories" role="group" aria-label="Message ideas"><button type="button" aria-pressed="${replyCategory==='love'}" onclick="setReplyCategory('love')">Sweet 💕</button><button type="button" aria-pressed="${replyCategory==='miss'}" onclick="setReplyCategory('miss')">Missing you 🥺</button><button type="button" aria-pressed="${replyCategory==='upset'}" onclick="setReplyCategory('upset')">Upset</button></div><div class="ideas-row">${activeIdeas.map(x=>`<button type="button" class="idea-chip" onclick="pickReply(${x.i})">${safe(x.text)}</button>`).join('')}</div></div>`:''}<div class="chat-composer-row"><div class="chat-bar"><button type="button" class="chat-pose-btn" aria-expanded="${avatarOpen}" aria-label="Choose avatar (${safe(poseLabel(replyAvatar))})" onclick="toggleAvatarPicker()"><img src="${avatarPath(replyAvatar)}" alt=""><span class="chat-pose-chevron" aria-hidden="true"></span></button><div class="chat-input-wrap"><textarea id="reply-text" aria-label="Message for Vadu" maxlength="320" rows="1" placeholder="Message Vadu…" oninput="onReplyInput(this)">${safe(replyText)}</textarea><span class="chat-char-badge"${charLen>120?'':' hidden'}>${charLen}/160</span></div><button type="button" class="chat-ideas-btn" aria-expanded="${ideasOpen}" aria-label="Message ideas" onclick="toggleReplyIdeas()"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 1.8 4.4L18.2 9l-4.4 1.6L12 15l-1.8-4.4L5.8 9l4.4-1.6Z"/><path d="M5 17l.8 1.9L7.7 19.7l-1.9.8L5 22.4l-.8-1.9-1.9-.8 1.9-.8Z"/><path d="M19 14l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6Z"/></svg></button></div><button type="button" class="chat-send-btn${replyText.trim()?' ready':''}" aria-label="Send message (${charLen}/160)" onclick="sendReply(this)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4Z"/></svg></button></div></div></section>`;
   }else{
     const checks=JSON.parse(Phone.checks()), jaanu=checks.mode==='jaanu';
     const last=d.seen?'Last update · '+date(d.seen)+' '+time(d.seen)+' IST':'Waiting for the first update';
@@ -358,6 +538,7 @@ function draw(){
     const prevTop=prevScroller?prevScroller.scrollTop:0;
     const prevCount=prevScroller?prevScroller.querySelectorAll('[data-msg-id]').length:0;
     const fresh=document.createElement('main');
+    fresh.className=main.className;
     fresh.innerHTML=html;
     reconcile(main,fresh);
     previous=html;
@@ -475,22 +656,25 @@ function dismissNoteAnimated(btn,id){
   anim.oncancel=()=>{delete item.dataset.animating;dismissMacNote(id);};
 }
 function toggleAvatarPicker(){
-  if(avatarOpen){animatePanelClose('.avatar-picker',()=>{avatarOpen=false;draw();});return;}
-  ideasOpen=false;avatarOpen=true;draw();animatePanelOpen('.avatar-picker');
+  if(avatarOpen){animatePanelClose('.avatar-popover',()=>{avatarOpen=false;draw();});return;}
+  ideasOpen=false;avatarOpen=true;draw();animatePanelOpen('.avatar-popover');
 }
 function toggleReplyIdeas(){
-  if(ideasOpen){animatePanelClose('.reply-ideas',()=>{ideasOpen=false;draw();});return;}
-  avatarOpen=false;ideasOpen=true;draw();animatePanelOpen('.reply-ideas');
+  if(ideasOpen){animatePanelClose('.ideas-popover',()=>{ideasOpen=false;draw();});return;}
+  avatarOpen=false;ideasOpen=true;draw();animatePanelOpen('.ideas-popover');
 }
 function selectAvatarPose(pose){
-  if(replyAvatar===pose)return;
-  replyAvatar=pose;draw();
-  if(!reduced.matches)document.querySelector('.avatar-current img')?.animate([{transform:'scale(.84)',opacity:.6},{transform:'scale(1)',opacity:1}],{duration:240,easing:'cubic-bezier(.16,1,.3,1)'});
+  replyAvatar=pose;
+  if(!avatarOpen){draw();return;}
+  animatePanelClose('.avatar-popover',()=>{
+    avatarOpen=false;draw();
+    if(!reduced.matches)document.querySelector('.chat-pose-btn img')?.animate([{transform:'scale(.82)',opacity:.6},{transform:'scale(1)',opacity:1}],{duration:240,easing:'cubic-bezier(.16,1,.3,1)'});
+  });
 }
 function setReplyCategory(cat){
   if(replyCategory===cat)return;
   replyCategory=cat;draw();
-  if(!reduced.matches)document.querySelector('.reply-presets')?.animate([{opacity:.35,transform:'translateY(5px)'},{opacity:1,transform:'translateY(0)'}],{duration:200,easing:'cubic-bezier(.16,1,.3,1)'});
+  if(!reduced.matches)document.querySelector('.ideas-row')?.animate([{opacity:.35,transform:'translateY(4px)'},{opacity:1,transform:'translateY(0)'}],{duration:200,easing:'cubic-bezier(.16,1,.3,1)'});
 }
 function toggleSoundList(){
   if(soundOpen){animatePanelClose('.sound-list',()=>{soundOpen=false;draw();});return;}
@@ -521,7 +705,7 @@ function runThemeTransition(apply,el){
 }
 function openChecklist(){settingsPage='CONNECTION';checklistOpen=true;draw();document.querySelector('.settings-disclosure[open]')?.scrollIntoView({behavior:reduced.matches?'auto':'smooth',block:'start'});}
 function settingsNavigate(page){settingsPage=page;draw();window.scrollTo(0,0);}
-function changeMode(mode,el){if(Phone.mode()===mode)return;runThemeTransition(()=>{Phone.setMode(mode);draw();},el);maybeTour();}
+function changeMode(mode,el){if(Phone.mode()===mode)return;if(document.querySelector('#cadence-tour'))endTour(true);runThemeTransition(()=>{Phone.setMode(mode);vaduDashForceRender=true;previous='';moveIndicator();draw();},el);maybeTour();}
 function changePastel(name,el){runThemeTransition(()=>{Phone.setJaanuClassic('');Phone.applyJaanuTheme(name);draw();},el);}
 function changeClassic(name,el){runThemeTransition(()=>{Phone.setJaanuClassic(name);Phone.setGradients(true);draw();},el);}
 function toggleGradients(enabled,el){runThemeTransition(()=>{Phone.setGradients(enabled);draw();},el);}
@@ -555,28 +739,81 @@ function changeTheme(name,el){
   runThemeTransition(()=>{Phone.applyTheme(name);draw();},el);
 }
 function select(i,instant){
+  syncTabChrome();
   const target=typeof i==='number'?(tabs[i]?.dataset.tab||'overview'):i;
   const changed=tab!==target, direction=instant?0:Math.sign(tabIndex(target)-tabIndex(tab));
   tab=target;
-  if(tab==='chat'){chatUnread=false;chatForceScrollBottom=true;}
-  moveIndicator();tabs.forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===tab));draw();
+  vaduDashForceRender=true;
+  if(tab==='chat'){
+    chatForceScrollBottom=true;
+    updateChatBadge(0);
+    try{
+      const d=JSON.parse(Phone.data());
+      const today=ensureChatDay(Date.now());
+      const maxAt=collectChatMessages(d,today).reduce((acc,m)=>m.from==='vadu'&&m.at>acc?m.at:acc,0);
+      if(maxAt>getChatSeenAt())setChatSeenAt(maxAt);
+    }catch(e){}
+  }
+  moveIndicator();draw();
   if(tab!=='chat' && (!instant||changed))window.scrollTo(0,0);
   if(tab==='chat'){
     const sc=main.querySelector('.chat-scroll');
     if(sc)sc.scrollTop=sc.scrollHeight;
     chatForceScrollBottom=false;
   }
-  if(direction&&!reduced.matches){
-    main.getAnimations().forEach(a=>a.cancel());
-    main.classList.remove('view-enter');void main.offsetWidth;main.classList.add('view-enter');
-    const anim=main.animate([{opacity:.15,transform:'translateX('+direction*18+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:290,easing:'cubic-bezier(.16,1,.3,1)'});
-    anim.onfinish=()=>main.classList.remove('view-enter');
-    anim.oncancel=()=>main.classList.remove('view-enter');
+  const activePanel=(Phone.mode()==='vadu'&&tab!=='settings'&&vaduDashPanel&&!vaduDashPanel.hidden)?vaduDashPanel:main;
+  if(direction&&!reduced.matches&&activePanel){
+    activePanel.getAnimations().forEach(a=>a.cancel());
+    activePanel.classList.remove('view-enter');void activePanel.offsetWidth;activePanel.classList.add('view-enter');
+    const anim=activePanel.animate([{opacity:.15,transform:'translateX('+direction*18+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:290,easing:'cubic-bezier(.16,1,.3,1)'});
+    anim.onfinish=()=>activePanel.classList.remove('view-enter');
+    anim.oncancel=()=>activePanel.classList.remove('view-enter');
   }
 }
 tabs.forEach(b=>b.onclick=()=>select(b.dataset.tab));
 document.querySelector('.mark').onclick=()=>select('overview');
 select('overview');setInterval(draw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();});setTimeout(maybeTour,500);
+window.refresh=draw;
+
+document.addEventListener('click',e=>{
+  if(tab!=='chat'||(!avatarOpen&&!ideasOpen))return;
+  if(e.target.closest('.chat-composer'))return;
+  if(avatarOpen)animatePanelClose('.avatar-popover',()=>{avatarOpen=false;draw();});
+  if(ideasOpen)animatePanelClose('.ideas-popover',()=>{ideasOpen=false;draw();});
+});
+
+let chatSwipeStart=null;
+function isHorizontalScroller(el){
+  let cur=el;
+  while(cur && cur!==document.body){
+    if(cur.matches?.('input, textarea, select, [contenteditable="true"], .av-row, .ideas-row, .ideas-chips, .avatar-popover, .ideas-popover, .track, .phone-timeline .track'))return true;
+    const cs=getComputedStyle(cur);
+    if((cs.overflowX==='auto'||cs.overflowX==='scroll') && cur.scrollWidth>cur.clientWidth+4)return true;
+    cur=cur.parentElement;
+  }
+  return false;
+}
+document.addEventListener('touchstart',e=>{
+  chatSwipeStart=null;
+  if(Phone.mode()!=='jaanu')return;
+  if(tab!=='overview'&&tab!=='chat')return;
+  if(settingsPage||document.querySelector('#cadence-tour, #message-editor'))return;
+  if(e.touches.length!==1)return;
+  if(isHorizontalScroller(e.target))return;
+  chatSwipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY};
+},{passive:true});
+document.addEventListener('touchmove',e=>{
+  if(e.touches.length!==1)chatSwipeStart=null;
+},{passive:true});
+document.addEventListener('touchend',e=>{
+  if(!chatSwipeStart||e.changedTouches.length!==1)return;
+  const t=e.changedTouches[0];
+  const dx=t.clientX-chatSwipeStart.x, dy=t.clientY-chatSwipeStart.y;
+  chatSwipeStart=null;
+  if(Phone.mode()!=='jaanu'||settingsPage)return;
+  if(tab==='overview' && dx<-56 && Math.abs(dx)>Math.abs(dy)*1.4)select('chat');
+  else if(tab==='chat' && dx>56 && Math.abs(dx)>Math.abs(dy)*1.4)select('overview');
+},{passive:true});
 
 function chooseLeaveType(type){
   selectedLeaveType=type;
@@ -588,14 +825,35 @@ function chooseLeaveType(type){
   animateDetails(picker,false,draw);
 }
 
+function onReplyInput(el){
+  const chars=Array.from(el.value);
+  if(chars.length>160)el.value=chars.slice(0,160).join('');
+  replyText=el.value;
+  el.style.height='auto';
+  el.style.height=Math.min(110,Math.max(34,el.scrollHeight))+'px';
+  const len=Array.from(replyText).length;
+  const sendBtn=document.querySelector('.chat-send-btn');
+  if(sendBtn){
+    sendBtn.classList.toggle('ready',!!replyText.trim());
+    sendBtn.setAttribute('aria-label',`Send message (${len}/160)`);
+  }
+  const badge=document.querySelector('.chat-char-badge');
+  if(badge){
+    badge.hidden=len<=120;
+    badge.textContent=len>120?`${len}/160`:'';
+  }
+}
 function pickReply(i){
   replyText=replyPresets[i];
-  ideasOpen=false;
-  const t=document.querySelector('#reply-text');
-  if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.min(110,Math.max(34,t.scrollHeight))+'px';}
-  document.querySelector('.chat-send-btn')?.classList.toggle('ready',!!replyText.trim());
-  draw();
-  if(!reduced.matches)document.querySelector('.chat-bar')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+  const finish=()=>{
+    ideasOpen=false;
+    const t=document.querySelector('#reply-text');
+    if(t){t.value=replyText;t.style.height='auto';t.style.height=Math.min(110,Math.max(34,t.scrollHeight))+'px';}
+    document.querySelector('.chat-send-btn')?.classList.toggle('ready',!!replyText.trim());
+    draw();
+    if(!reduced.matches)document.querySelector('.chat-bar')?.animate([{transform:'scale(.99)',boxShadow:'0 0 0 2px var(--acc)'},{transform:'scale(1)',boxShadow:'0 0 0 0 transparent'}],{duration:320,easing:'cubic-bezier(.16,1,.3,1)'});
+  };
+  if(ideasOpen)animatePanelClose('.ideas-popover',finish);else finish();
 }
 function sendReply(btn){
   const t=document.querySelector('#reply-text');
@@ -630,9 +888,9 @@ const tourSteps={
  ],
  vadu:[
   ['overview','Welcome, Vadu','Overview shows your live call or idle timer, next call and timeline in IST.'],
-  ['overview','Calls and timeline','See call names and tap timeline segments to inspect your shift.'],
-  ['history','History','Review previous calls and their durations.'],
-  ['leaves','Leaves','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
+  ['calls','Calls','Review previous calls, search by company or ticker, and inspect durations.'],
+  ['month','Month','Explore your monthly shift calendar and work hours.'],
+  ['leave','Leave','See accrued leave and the cycle. Add leave from your phone after enabling editing with your private code.'],
   ['settings','Your alerts','Choose Vadu mode for PC call alerts and check connection, notification and battery status.','[data-setting="CONNECTION"] details'],
   ['settings','Call alerts','Call-start alerts are for Vadu mode. Free-time and romantic alerts belong to Jaanu mode.','[data-setting="NOTIFICATIONS"]'],
   ['settings','Themes and widgets','Choose your Cadence palette, then add a widget from your home screen.','[data-setting="APPEARANCE"] .palette'],

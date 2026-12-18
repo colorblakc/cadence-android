@@ -127,6 +127,201 @@ def record_id(r):
     return str(r.get("id") or f"{r.get('ws', '')}|{r.get('start', '')}")
 
 
+TIME_HHMM_RE = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
+DATE_ISO_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+LEAVE_TYPES_LEGACY = ("paid_leave", "personal_leave")
+LEAVE_TYPES_ALL = ("paid_leave", "personal_leave", "public_holiday", "overtime")
+
+
+def _valid_iso_date(val):
+    if not isinstance(val, str) or not DATE_ISO_RE.fullmatch(val):
+        return False
+    try:
+        datetime.date.fromisoformat(val)
+        return True
+    except ValueError:
+        return False
+
+
+def _valid_clean_str(val, max_len):
+    return isinstance(val, str) and len(val) <= max_len and not any(ord(c) < 32 for c in val)
+
+
+def _prepare_command(command):
+    if not isinstance(command, dict):
+        raise ValueError("invalid command")
+    cid = command.get("id")
+    if not isinstance(cid, str) or not UUID4_RE.fullmatch(cid):
+        raise ValueError("invalid command id")
+    has_action = "action" in command and command.get("action") is not None
+    action = command.get("action") if has_action else "add_leave"
+    legacy = not has_action
+
+    if action == "add_leave":
+        day = command.get("day")
+        kind = command.get("type")
+        note = command.get("note") if (legacy or "note" in command) else ""
+        replace = command.get("replace")
+        allowed_types = LEAVE_TYPES_LEGACY if legacy else LEAVE_TYPES_ALL
+        if (not _valid_iso_date(day) or kind not in allowed_types
+                or not _valid_clean_str(note, 240)
+                or (replace is not None and not isinstance(replace, bool))):
+            raise ValueError("invalid leave entry")
+        clean_note = note.strip()
+        do_replace = bool(replace) and not legacy
+
+        def apply_fn(ledger):
+            days = ledger.setdefault("days", {})
+            if day in days and not do_replace:
+                return "exists"
+            days[day] = {"type": kind, "label": clean_note}
+            return "added"
+
+        return cid, action, apply_fn
+
+    if action == "delete_leave":
+        day = command.get("day")
+        if not _valid_iso_date(day):
+            raise ValueError("invalid date")
+
+        def apply_fn(ledger):
+            days = ledger.setdefault("days", {})
+            if day in days:
+                entry = days.pop(day)
+                history = ledger.setdefault("deletionHistory", [])
+                if not isinstance(history, list):
+                    history = []
+                    ledger["deletionHistory"] = history
+                history.append({
+                    "id": cid,
+                    "day": day,
+                    "type": entry.get("type", "paid_leave") if isinstance(entry, dict) else "paid_leave",
+                    "label": str(entry.get("label") or "")[:240] if isinstance(entry, dict) else "",
+                    "deletedAt": int(time.time() * 1000),
+                    "source": "phone",
+                })
+                ledger["deletionHistory"] = history[-200:]
+                return "deleted"
+            return "missing"
+
+        return cid, action, apply_fn
+
+    if action == "restore_leave":
+        day = command.get("day")
+        history_id = command.get("historyId")
+        if not _valid_iso_date(day):
+            raise ValueError("invalid date")
+        if history_id is not None and (not isinstance(history_id, str) or len(history_id) > 80):
+            raise ValueError("invalid historyId")
+
+        def apply_fn(ledger):
+            days = ledger.setdefault("days", {})
+            history = ledger.get("deletionHistory")
+            if not isinstance(history, list):
+                return "missing"
+            idx = None
+            for i in range(len(history) - 1, -1, -1):
+                item = history[i]
+                if not isinstance(item, dict):
+                    continue
+                if history_id and item.get("id") == history_id:
+                    idx = i
+                    break
+                if not history_id and item.get("day") == day:
+                    idx = i
+                    break
+            if idx is None:
+                return "missing"
+            item = history[idx]
+            target_day = item.get("day") or day
+            if not _valid_iso_date(target_day):
+                return "missing"
+            if target_day in days:
+                return "exists"
+            history.pop(idx)
+            days[target_day] = {
+                "type": item.get("type") if item.get("type") in LEAVE_TYPES_ALL else "paid_leave",
+                "label": str(item.get("label") or "")[:240],
+            }
+            return "restored"
+
+        return cid, action, apply_fn
+
+    if action == "save_season":
+        season = command.get("season")
+        if not isinstance(season, dict):
+            raise ValueError("invalid season")
+        start = season.get("start")
+        end = season.get("end")
+        if not ((start == "" or _valid_iso_date(start)) and (end == "" or _valid_iso_date(end))):
+            raise ValueError("invalid season dates")
+        if start and end and end < start:
+            raise ValueError("invalid season range")
+        has_target = "target" in season and season.get("target") is not None
+        if has_target and not _valid_clean_str(season["target"], 40):
+            raise ValueError("invalid season target")
+        has_next = "next" in season and season.get("next") is not None
+        nxt = season.get("next") if has_next else None
+        if has_next and not (nxt == "" or _valid_iso_date(nxt)):
+            raise ValueError("invalid next season date")
+        if has_next and nxt and end and nxt <= end:
+            raise ValueError("invalid next season range")
+        has_tz = "timeZone" in season and season.get("timeZone") is not None
+        tz = season.get("timeZone") if has_tz else None
+        if has_tz and tz not in ("IST", "ET"):
+            raise ValueError("invalid season timeZone")
+
+        def apply_fn(ledger):
+            cfg = dict(ledger.get("seasonConfig") or {})
+            cfg["start"] = start
+            cfg["end"] = end
+            if has_next:
+                cfg["next"] = nxt
+            if has_tz:
+                cfg["timeZone"] = tz
+            if has_target:
+                cfg["target"] = season["target"].strip()
+            ledger["seasonConfig"] = cfg
+            return "saved"
+
+        return cid, action, apply_fn
+
+    if action == "save_shift":
+        shift = command.get("shift")
+        if not isinstance(shift, dict):
+            raise ValueError("invalid shift")
+        start = shift.get("start")
+        end = shift.get("end")
+        if not (isinstance(start, str) and TIME_HHMM_RE.fullmatch(start)
+                and isinstance(end, str) and TIME_HHMM_RE.fullmatch(end)):
+            raise ValueError("invalid shift times")
+
+        def apply_fn(ledger):
+            ledger["shift"] = {"start": start, "end": end}
+            return "saved"
+
+        return cid, action, apply_fn
+
+    if action == "save_contract":
+        profile = command.get("profile")
+        if not isinstance(profile, dict):
+            raise ValueError("invalid profile")
+        cs = profile.get("contractStart")
+        annual = profile.get("annualPaidLeave")
+        if (not _valid_iso_date(cs)
+                or not isinstance(annual, int) or isinstance(annual, bool)
+                or not (0 <= annual <= 60)):
+            raise ValueError("invalid contract profile")
+
+        def apply_fn(ledger):
+            ledger["profile"] = {"contractStart": cs, "annualPaidLeave": annual}
+            return "saved"
+
+        return cid, action, apply_fn
+
+    raise ValueError("unsupported command action")
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=ROOT, **kw)
@@ -270,32 +465,22 @@ class Handler(SimpleHTTPRequestHandler):
                 write_data(data)
             return self.send_json({"ok": True})
         if self.path == "/api/leave-command":
-            command = body if isinstance(body, dict) else {}
-            cid, day, kind, note = (command.get(k) for k in ("id", "day", "type", "note"))
-            if (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)
-                    or not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day)
-                    or kind not in ("paid_leave", "personal_leave")
-                    or not isinstance(note, str) or len(note) > 240 or any(ord(c) < 32 for c in note)):
-                return self.send_json({"error": "invalid leave entry"}, 400)
             try:
-                datetime.date.fromisoformat(day)
-            except ValueError:
-                return self.send_json({"error": "invalid date"}, 400)
+                cid, action, apply_fn = _prepare_command(body)
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
             with LOCK:
                 data = read_data()
                 results = data.setdefault("commandResults", [])
-                existing = next((r for r in results if r.get("id") == cid), None)
+                existing = next((r for r in results if isinstance(r, dict) and r.get("id") == cid), None)
                 if existing is None:
                     ledger = data.setdefault("ledger", {})
-                    days = ledger.setdefault("days", {})
-                    status = "exists" if day in days else "added"
-                    if status == "added":
-                        days[day] = {"type": kind, "label": note.strip()}
-                    existing = {"id": cid, "status": status, "at": int(time.time()*1000)}
+                    status = apply_fn(ledger)
+                    existing = {"id": cid, "status": status, "action": action, "at": int(time.time() * 1000)}
                     results.append(existing)
                     data["commandResults"] = results[-200:]
                     write_data(data)
-            return self.send_json({"ok": True, "status": existing["status"]})
+            return self.send_json({"ok": True, "status": existing["status"], "action": existing.get("action", action)})
         if self.path == "/api/mac-reply":
             if not isinstance(body, dict):
                 return self.send_json({"error": "invalid message"}, 400)
@@ -448,6 +633,11 @@ class Handler(SimpleHTTPRequestHandler):
             for key in ("seasonConfig", "profile", "days", "shift"):
                 if isinstance(body.get(key), dict):
                     led[key] = body[key]
+            if isinstance(body.get("deletionHistory"), list):
+                led["deletionHistory"] = [
+                    x for x in body["deletionHistory"][-200:]
+                    if isinstance(x, dict) and _valid_iso_date(x.get("day"))
+                ]
             write_data(data)
         return self.send_json({"ok": True, "ledger": led})
 

@@ -107,9 +107,12 @@ def apply_leave(command):
         headers={"Content-Type":"application/json", "X-RT":"1"})
     with urllib.request.urlopen(req, timeout=5) as response:
         result=json.load(response)
-        if result.get("status") not in ("added", "exists"):
+        if result.get("status") not in ("added", "exists", "deleted", "missing", "saved", "restored"):
             raise ValueError("Unrecognized command result")
         return result
+
+
+apply_command = apply_leave
 
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
 UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")

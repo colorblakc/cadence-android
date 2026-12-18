@@ -1,10 +1,41 @@
-"""Limit the encrypted snapshot to availability, intervals and leave totals."""
+"""Limit the encrypted snapshot to availability, intervals, leave totals, and sanitized dashboard data."""
 import datetime as dt
+import hashlib
+import json
 from pathlib import Path
 
 DATA = Path(__file__).resolve().parents[1] / 'dashboard/data/rt-data.json'
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 AVATARS = {'corner','side','bottom','top','tilt','closeup','half','booth_heart','booth_surprised','booth_worried','booth_question','booth_thought','booth_soft'}
+MAX_SNAPSHOT_BYTES = 380000
+DASHBOARD_HISTORY_KEYS = (
+    'id', 'ticker', 'company', 'event', 'callDate', 'start', 'end',
+    'audioSec', 'workSec', 'callSec', 'callFiles', 'files', 'durs', 'live',
+)
+DASHBOARD_LIVE_KEYS = (
+    'ticker', 'company', 'event', 'callDate', 'start', 'at',
+    'audioSec', 'workSec', 'callSec', 'callFiles', 'files', 'durs',
+)
+
+
+def _call_key(record):
+    ws = record.get('ws')
+    if ws:
+        return hashlib.sha256(str(ws).encode('utf-8')).hexdigest()[:12]
+    return str(record.get('ticker') or '')
+
+
+def _sanitize_record(record, keys):
+    out = {'callKey': _call_key(record)}
+    for key in keys:
+        val = record.get(key)
+        if val is not None:
+            out[key] = val
+    return out
+
+
+def _encoded_size(obj):
+    return len(json.dumps(obj, separators=(',', ':')).encode('utf-8'))
 
 
 def local(ms):
@@ -54,13 +85,18 @@ def snapshot(data, now):
         a, b, old_name = calls.get(key, (start, end, name))
         calls[key] = min(a, start), max(b, end), old_name or name
     shift = data.get('ledger', {}).get('shift') or {}
+    shift_start = shift.get('start') or '18:30'
+    shift_end = shift.get('end') or '04:00'
     result = dict(seen=seen, finished=data.get("finished", 0), online=online, calls=sorted(calls.values(), reverse=True),
                   leave=leave(data.get('ledger', {}), local(now).date().isoformat()),
-                  shiftStart=shift.get('start') or '18:30',
-                  shiftEnd=shift.get('end') or '04:00')
+                  shiftStart=shift_start,
+                  shiftEnd=shift_end)
     today = shift_day(now)
-    result['commandResults'] = [dict(id=x.get('id'), status=x.get('status')) for x in data.get('commandResults', [])[-50:]
-                                if isinstance(x, dict) and x.get('status') in ('added', 'exists')]
+    result['commandResults'] = [
+        dict(id=x.get('id'), status=x.get('status'), **({'action': x['action']} if x.get('action') else {}))
+        for x in data.get('commandResults', [])[-50:]
+        if isinstance(x, dict) and x.get('status') in ('added', 'exists', 'deleted', 'missing', 'saved', 'restored')
+    ]
     result['macReplies'] = [dict(id=x['id'], text=x['text'], at=x['at'], avatar=x.get('avatar', 'booth_heart') if x.get('avatar', 'booth_heart') in AVATARS else 'booth_heart') for x in data.get('macReplies', [])[-200:]
                             if isinstance(x, dict) and isinstance(x.get('id'), str) and isinstance(x.get('text'), str)
                             and isinstance(x.get('at'), int) and not isinstance(x.get('at'), bool) and 0 < len(x['text']) <= 160 and shift_day(x['at']) == today]
@@ -81,4 +117,38 @@ def snapshot(data, now):
             value = p.get(key)
             if isinstance(value, (int, float)):
                 result[key] = value
+    ledger_src = data.get('ledger') if isinstance(data.get('ledger'), dict) else {}
+    live_src = data.get('live')
+    dashboard_history = [
+        _sanitize_record(r, DASHBOARD_HISTORY_KEYS)
+        for r in sorted((x for x in data.get('history', []) if isinstance(x, dict)), key=lambda r: r.get('start') or 0)
+    ]
+    result['dashboard'] = {
+        'history': dashboard_history,
+        'live': _sanitize_record(live_src, DASHBOARD_LIVE_KEYS) if isinstance(live_src, dict) else None,
+        'ledger': {
+            **{
+                key: dict(ledger_src[key]) if isinstance(ledger_src.get(key), dict) else {}
+                for key in ('seasonConfig', 'profile', 'days', 'shift')
+            },
+            **({'deletionHistory': [
+                dict(x) for x in ledger_src['deletionHistory'][-100:]
+                if isinstance(x, dict) and isinstance(x.get('day'), str)
+            ]} if isinstance(ledger_src.get('deletionHistory'), list) else {}),
+        },
+        'shiftStart': shift_start,
+        'shiftEnd': shift_end,
+    }
+    if _encoded_size(result) > MAX_SNAPSHOT_BYTES and dashboard_history:
+        lo, hi = 1, len(dashboard_history)
+        best = len(dashboard_history)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            result['dashboard']['history'] = dashboard_history[mid:]
+            if _encoded_size(result) < MAX_SNAPSHOT_BYTES:
+                best = mid
+                hi = mid - 1
+            else:
+                lo = mid + 1
+        result['dashboard']['history'] = dashboard_history[best:]
     return result

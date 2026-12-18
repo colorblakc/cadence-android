@@ -1,5 +1,6 @@
 """Run with python3 companion/test_bridge.py. No real dashboard files or network."""
 import datetime as dt
+import hashlib
 import io
 import json
 import sys
@@ -348,6 +349,244 @@ class CompanionTests(unittest.TestCase):
         self.data['replyIds'] = [cid_new]
         self.assertFalse(server.prune_chat(self.data, after_reset + 60000))
         self.assertEqual(len(self.data['replies']), 1)
+
+    def test_snapshot_dashboard_sanitization_and_privacy(self):
+        self.data['ledger'] = {
+            'seasonConfig': {'start': '2026-10-19', 'end': '2026-11-20', 'next': '2027-01-20', 'timeZone': 'IST'},
+            'profile': {'contractStart': '2026-04-16', 'annualPaidLeave': 12},
+            'days': {'2026-11-16': {'type': 'paid_leave', 'label': 'Trip'}},
+            'shift': {'start': '19:00', 'end': '04:30'},
+        }
+        self.data['history'] = [
+            {
+                'id': 'rec-2',
+                'ws': 'private-ws-2',
+                'notes': 'secret-note-2',
+                'ticker': 'AAPL',
+                'company': 'Apple Inc',
+                'event': 'Q4 Call',
+                'callDate': '2026-12-18',
+                'start': 2000,
+                'end': 3000,
+                'audioSec': 120,
+                'workSec': 300,
+                'callSec': 120,
+                'callFiles': 10,
+                'files': [1, 2],
+                'durs': [60, 60],
+                'live': False,
+                'extraPrivate': 'drop-me',
+            },
+            {
+                'id': 'rec-1',
+                'ticker': 'MSFT',
+                'company': 'Microsoft',
+                'start': 1000,
+                'audioSec': 60,
+                'notes': 'secret-note-1',
+                'extra': None,
+            },
+        ]
+        self.data['live'] = {
+            'ws': 'private-live-ws',
+            'notes': 'live-secret',
+            'ticker': 'NVDA',
+            'company': 'NVIDIA',
+            'event': 'Earnings',
+            'callDate': '2026-12-18',
+            'start': 4000,
+            'at': 4500,
+            'audioSec': 90,
+            'workSec': 100,
+            'callSec': 90,
+            'callFiles': 5,
+            'files': [3],
+            'durs': [90],
+            'ignored': 'should-not-appear',
+        }
+        state = bridge.snapshot(self.data, self.now)
+        serialized = json.dumps(state)
+        self.assertNotIn('private-ws-2', serialized)
+        self.assertNotIn('private-live-ws', serialized)
+        self.assertNotIn('secret-note', serialized)
+        self.assertNotIn('live-secret', serialized)
+        self.assertNotIn('drop-me', serialized)
+        self.assertNotIn('should-not-appear', serialized)
+
+        dash = state['dashboard']
+        self.assertEqual(dash['shiftStart'], '19:00')
+        self.assertEqual(dash['shiftEnd'], '04:30')
+        self.assertEqual(dash['ledger'], self.data['ledger'])
+        self.assertEqual([h['id'] for h in dash['history']], ['rec-1', 'rec-2'])
+        self.assertEqual(dash['history'][0]['callKey'], 'MSFT')
+        self.assertNotIn('extra', dash['history'][0])
+        expected_ws2_key = hashlib.sha256(b'private-ws-2').hexdigest()[:12]
+        self.assertEqual(dash['history'][1]['callKey'], expected_ws2_key)
+        self.assertEqual(dash['history'][1]['files'], [1, 2])
+        self.assertEqual(dash['history'][1]['durs'], [60, 60])
+        self.assertFalse(dash['history'][1]['live'])
+
+        expected_live_key = hashlib.sha256(b'private-live-ws').hexdigest()[:12]
+        self.assertEqual(dash['live']['callKey'], expected_live_key)
+        self.assertEqual(dash['live']['ticker'], 'NVDA')
+        self.assertNotIn('ws', dash['live'])
+        self.assertNotIn('notes', dash['live'])
+        self.assertNotIn('ignored', dash['live'])
+
+        self.data['live'] = None
+        self.assertIsNone(bridge.snapshot(self.data, self.now)['dashboard']['live'])
+
+    def test_snapshot_size_guard_trims_oldest_history(self):
+        base = self.now - 10_000_000
+        self.data['history'] = [
+            {
+                'id': f'rec-{i:04d}',
+                'ws': f'ws-{i}',
+                'ticker': 'T',
+                'company': 'C' * 400,
+                'event': 'E' * 400,
+                'start': base + i * 1000,
+                'end': base + i * 1000 + 500,
+                'audioSec': 300,
+                'workSec': 500,
+            }
+            for i in range(600)
+        ]
+        state = bridge.snapshot(self.data, self.now)
+        encoded = json.dumps(state, separators=(',', ':')).encode('utf-8')
+        self.assertLess(len(encoded), 380000)
+        kept = state['dashboard']['history']
+        self.assertGreater(len(kept), 0)
+        self.assertLess(len(kept), 600)
+        # Newest record must be retained when oldest records are trimmed.
+        self.assertEqual(kept[-1]['id'], 'rec-0599')
+        self.assertGreater(kept[0]['start'], base)
+
+    def test_generalized_leave_commands_and_idempotency(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            data_file = data_dir / 'rt-data.json'
+            with patch.object(server, 'DATA_DIR', str(data_dir)), \
+                 patch.object(server, 'DATA_FILE', str(data_file)):
+                # Legacy command rejects public_holiday when action is omitted
+                status, _ = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'day': '2026-12-25', 'type': 'public_holiday', 'note': 'Xmas',
+                })
+                self.assertEqual(status, 400)
+
+                # Explicit add_leave supports all 4 types
+                for day, kind, note in [
+                    ('2026-12-21', 'paid_leave', 'Paid'),
+                    ('2026-12-22', 'personal_leave', 'Personal'),
+                    ('2026-12-25', 'public_holiday', 'Christmas'),
+                    ('2026-12-26', 'overtime', 'Weekend shift'),
+                ]:
+                    cid = str(uuid.uuid4())
+                    status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                        'id': cid, 'action': 'add_leave', 'day': day, 'type': kind, 'note': note,
+                    })
+                    self.assertEqual(status, 200)
+                    self.assertEqual(resp['status'], 'added')
+                    # Duplicate UUID returns same status idempotently
+                    status2, resp2 = self.dispatch_http('POST', '/api/leave-command', {
+                        'id': cid, 'action': 'add_leave', 'day': day, 'type': kind, 'note': 'Ignored',
+                    })
+                    self.assertEqual(status2, 200)
+                    self.assertEqual(resp2['status'], 'added')
+
+                # Existing day without replace returns exists; with replace=True overwrites
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'action': 'add_leave', 'day': '2026-12-25', 'type': 'overtime', 'note': 'New',
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'exists')
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'action': 'add_leave', 'day': '2026-12-25', 'type': 'overtime', 'note': 'Replaced', 'replace': True,
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'added')
+                self.assertEqual(server.read_data()['ledger']['days']['2026-12-25'], {'type': 'overtime', 'label': 'Replaced'})
+
+                # delete_leave
+                del_id = str(uuid.uuid4())
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': del_id, 'action': 'delete_leave', 'day': '2026-12-25',
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'deleted')
+                # Same UUID is idempotent
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': del_id, 'action': 'delete_leave', 'day': '2026-12-25',
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'deleted')
+                # Deleting missing day returns missing
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'action': 'delete_leave', 'day': '2026-12-25',
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'missing')
+
+                # save_season (valid + invalid)
+                self.assertEqual(self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'action': 'save_season',
+                    'season': {'start': '2026-11-10', 'end': '2026-11-01'},
+                })[0], 400)
+                self.assertEqual(self.dispatch_http('POST', '/api/leave-command', {
+                    'id': str(uuid.uuid4()), 'action': 'save_season',
+                    'season': {'start': '2026-10-01', 'end': '2026-11-20', 'target': 'x' * 41},
+                })[0], 400)
+                season_id = str(uuid.uuid4())
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': season_id, 'action': 'save_season',
+                    'season': {'start': '2026-10-01', 'end': '2026-11-20', 'target': 'Q4 Season'},
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'saved')
+
+                # save_shift (valid + invalid)
+                for bad_shift in ({'start': '24:00', 'end': '04:00'}, {'start': '9:30', 'end': '04:00'}, {'start': '18:30', 'end': '04:60'}):
+                    self.assertEqual(self.dispatch_http('POST', '/api/leave-command', {
+                        'id': str(uuid.uuid4()), 'action': 'save_shift', 'shift': bad_shift,
+                    })[0], 400)
+                shift_id = str(uuid.uuid4())
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': shift_id, 'action': 'save_shift', 'shift': {'start': '19:30', 'end': '04:30'},
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'saved')
+
+                # save_contract (valid + invalid)
+                for bad_prof in (
+                    {'contractStart': '2026-02-30', 'annualPaidLeave': 12},
+                    {'contractStart': '2026-04-16', 'annualPaidLeave': True},
+                    {'contractStart': '2026-04-16', 'annualPaidLeave': -1},
+                    {'contractStart': '2026-04-16', 'annualPaidLeave': 61},
+                ):
+                    self.assertEqual(self.dispatch_http('POST', '/api/leave-command', {
+                        'id': str(uuid.uuid4()), 'action': 'save_contract', 'profile': bad_prof,
+                    })[0], 400)
+                contract_id = str(uuid.uuid4())
+                status, resp = self.dispatch_http('POST', '/api/leave-command', {
+                    'id': contract_id, 'action': 'save_contract',
+                    'profile': {'contractStart': '2026-05-01', 'annualPaidLeave': 18},
+                })
+                self.assertEqual(status, 200)
+                self.assertEqual(resp['status'], 'saved')
+
+                stored = server.read_data()
+                self.assertEqual(stored['ledger']['seasonConfig']['start'], '2026-10-01')
+                self.assertEqual(stored['ledger']['seasonConfig']['end'], '2026-11-20')
+                self.assertEqual(stored['ledger']['seasonConfig']['target'], 'Q4 Season')
+                self.assertEqual(stored['ledger']['shift'], {'start': '19:30', 'end': '04:30'})
+                self.assertEqual(stored['ledger']['profile'], {'contractStart': '2026-05-01', 'annualPaidLeave': 18})
+
+                snap = bridge.snapshot(stored, int(time.time() * 1000))
+                by_id = {r['id']: r for r in snap['commandResults']}
+                self.assertEqual(by_id[del_id]['status'], 'deleted')
+                self.assertEqual(by_id[season_id]['status'], 'saved')
+                self.assertEqual(by_id[shift_id]['status'], 'saved')
+                self.assertEqual(by_id[contract_id]['status'], 'saved')
 
 
 if __name__ == '__main__':

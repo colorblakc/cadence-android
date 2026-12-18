@@ -633,6 +633,16 @@ input:focus, select:focus { box-shadow: 0 0 0 4px rgba(var(--acc-rgb), .12); }
 }
 .toast.on { opacity: 1; transform: translate(-50%, 0); }
 
+.cd-modal-backdrop { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 20px; background: rgba(6, 7, 10, .72); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); animation: cd-fade .18s var(--ease); }
+.cd-modal { width: min(100%, 420px); padding: 22px; border-radius: 20px; background: linear-gradient(180deg, #1b1e25, #12141a); border: 1px solid var(--line-2); box-shadow: 0 24px 60px rgba(0, 0, 0, .82), inset 0 1px 0 rgba(255, 255, 255, .1); }
+.cd-modal h3 { margin: 0 0 8px; font-size: 18px; font-weight: 550; }
+.cd-modal-item { margin: 0 0 10px; font-size: 14px; font-weight: 500; color: var(--acc-hi); }
+.cd-modal-desc { margin: 0 0 18px; font-size: 13.5px; color: var(--muted); line-height: 1.48; }
+.cd-modal-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.btn.danger { background: linear-gradient(180deg, #ff7068, #e0443d); color: #fff; border-color: rgba(255, 112, 104, .5); }
+.btn.sm { height: 32px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+@keyframes cd-fade { from { opacity: 0; } }
+
 
 @media (max-width: 1180px) {
   .cards { grid-template-columns: 1fr 1fr; }
