@@ -15,8 +15,10 @@ import java.net.URL;
 import java.util.concurrent.Executors;
 
 public class PushService extends FirebaseMessagingService {
+  static final boolean ENABLED = false;
   private static final java.util.concurrent.ExecutorService REGISTRATION=Executors.newSingleThreadExecutor();
   static void register(Context context){
+    if(!ENABLED)return;
     Context app=context.getApplicationContext();
     try{
       if(FirebaseApp.getApps(app).isEmpty())FirebaseApp.initializeApp(app,new FirebaseOptions.Builder().setApplicationId(PushConfig.APP_ID).setApiKey(PushConfig.API_KEY).setProjectId(PushConfig.PROJECT_ID).setGcmSenderId(PushConfig.SENDER_ID).build());
@@ -24,6 +26,7 @@ public class PushService extends FirebaseMessagingService {
     }catch(RuntimeException e){Log.e("CadencePush","Firebase initialization failed",e);}
   }
   static void registerToken(Context c,String token){
+    if(!ENABLED)return;
     REGISTRATION.execute(()->{HttpURLConnection conn=null;try{
       android.content.SharedPreferences p=c.getSharedPreferences("live",0);String code=p.getString("code","");if(code.isEmpty())return;
       JSONObject body=new JSONObject().put("token",token).put("mode",p.getString("mode","jaanu"));
@@ -31,8 +34,9 @@ public class PushService extends FirebaseMessagingService {
       try(java.io.OutputStream out=conn.getOutputStream()){out.write(body.toString().getBytes("UTF-8"));}if(conn.getResponseCode()/100!=2)Log.w("CadencePush","Push registration failed");
     }catch(Exception e){Log.w("CadencePush","Push registration unavailable",e);}finally{if(conn!=null)conn.disconnect();}});
   }
-  @Override public void onNewToken(String token){registerToken(this,token);}
+  @Override public void onNewToken(String token){if(ENABLED)registerToken(this,token);}
   @Override public void onMessageReceived(RemoteMessage message){
+    if(!ENABLED)return;
     String type=message.getData().get("type");if(!"message".equals(type)&&!"update".equals(type))return;
     android.content.SharedPreferences prefs=getSharedPreferences("live",0);
     if("message".equals(type) && (!"jaanu".equals(prefs.getString("mode","jaanu")) || !prefs.getBoolean("partnerMessages",true)))return;

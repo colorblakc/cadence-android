@@ -19,6 +19,7 @@ from bridge import DATA, snapshot
 
 CONFIG = Path.home() / "Library/Application Support/Cadence/relay.json"
 PUSH_STATE = CONFIG.with_name("push-last-reply")
+PUSH_ENABLED = False
 
 
 def config():
@@ -189,7 +190,7 @@ def main():
                 previous = state
             replies = state.get("macReplies", [])
             latest_reply = replies[-1].get("id") if replies else ""
-            if latest_reply and latest_reply != last_pushed_reply and settings.get("pushToken"):
+            if PUSH_ENABLED and latest_reply and latest_reply != last_pushed_reply and settings.get("pushToken"):
                 latest_at = replies[-1].get("at", 0)
                 if isinstance(latest_at, int) and 0 <= now - latest_at < 86400000:
                     request(settings, "PUT", "/push/send", b'{"type":"message"}', {"Authorization":"Bearer "+settings["pushToken"]})
