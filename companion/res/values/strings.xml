@@ -1,0 +1,5 @@
+<resources>
+ <string name="widget_small">What’s happening now</string>
+ <string name="widget_medium">What’s happening now and when it changes</string>
+ <string name="widget_large">Now, plus tonight’s timeline</string>
+</resources>

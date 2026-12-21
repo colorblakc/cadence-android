@@ -3,6 +3,8 @@ package app.cadence.partner;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.*;
 import org.json.JSONObject;
 import java.net.*;
@@ -17,6 +19,23 @@ public class Monitor extends Service {
     final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     SharedPreferences prefs;
     NotificationManager manager;
+
+    private ConnectivityManager network;
+    private final ConnectivityManager.NetworkCallback online = new ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(Network n) { pollNow(); }
+    };
+    private final BroadcastReceiver wake = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { pollNow(); }
+    };
+
+    private void pollNow() {
+        try { worker.execute(this::safePoll); } catch (RejectedExecutionException ignored) {}
+    }
+
+    /** Anything thrown out of a repeating task cancels it for good, and the app would stay offline until it is reopened. */
+    private void safePoll() {
+        try { poll(); } catch (RuntimeException e) { android.util.Log.e("Cadence", "Update failed", e); }
+    }
 
     public IBinder onBind(Intent i) { return null; }
 
@@ -60,6 +79,37 @@ public class Monitor extends Service {
         return id == 0 ? avatarResource(c, "message") : id;
     }
 
+    /** The live fields: tonight's last known ones when the Mac has gone quiet. */
+    static JSONObject fields(JSONObject d) {
+        JSONObject last = d.optJSONObject("last");
+        return last != null && !d.optBoolean("online") ? last : d;
+    }
+
+    static Glance glance(SharedPreferences prefs, JSONObject d, long now) {
+        JSONObject f = fields(d);
+        ShiftSchedule schedule = ShiftSchedule.fromData(d, now);
+        Glance.Input i = new Glance.Input();
+        i.jaanu = "jaanu".equals(prefs.getString("mode", "jaanu"));
+        i.now = now;
+        i.seen = d.optLong("seen");
+        i.start = f.optLong("start");
+        i.idle = f.optLong("idle");
+        i.next = f.optLong("next");
+        i.ended = f.optBoolean("ended") || f.optInt("ended") == 1;
+        i.low = f.optDouble("low", 0);
+        i.high = f.optDouble("high", 0);
+        i.left = f.has("left") ? f.optInt("left") : -1;
+        i.inShift = schedule.inShift;
+        i.off = schedule.offName;
+        i.nextShift = schedule.nextStartMs;
+        i.shiftStart = schedule.start;
+        return Glance.of(i);
+    }
+
+    static boolean activeCall(JSONObject d, long now) {
+        return fields(d).optLong("start") > 0 && now - d.optLong("seen") < Glance.STALE;
+    }
+
     static JSONObject readSavedData(SharedPreferences prefs) {
         try {
             return new JSONObject(prefs.getString("data", "{}"));
@@ -73,9 +123,9 @@ public class Monitor extends Service {
         if ("live".equals(channel)) {
             try {
                 JSONObject d = readSavedData(prefs);
-                state = !"Live".equals(prefs.getString("status", "")) ? "offline"
-                    : d.optLong("start") > 0 ? (d.optBoolean("ended") ? "finishing" : "working")
-                    : d.optLong("next") > System.currentTimeMillis() ? "upcoming" : "idle";
+                String key = glance(prefs, d, System.currentTimeMillis()).key;
+                state = key.equals("call") ? "working" : key.equals("fin") ? "finishing" : key.equals("next") ? "upcoming"
+                    : key.equals("lost") ? "offline" : "idle";
             } catch (Exception ignored) {
                 state = "offline";
             }
@@ -106,8 +156,12 @@ public class Monitor extends Service {
         Sounds.channel(this);
         Sounds.etaChannel(this);
         Sounds.chatChannel(this);
-        startForeground(1, notification("live", "Cadence", "Connecting…").setOngoing(true).build());
-        worker.scheduleWithFixedDelay(this::poll, 0, 5, TimeUnit.SECONDS);
+        startForeground(1, liveNotification());
+        worker.scheduleWithFixedDelay(this::safePoll, 0, 5, TimeUnit.SECONDS);
+        // Don't wait for the next turn when there is a reason to look now: the network is back, or the screen came on.
+        registerReceiver(wake, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        network = getSystemService(ConnectivityManager.class);
+        try { network.registerDefaultNetworkCallback(online); } catch (RuntimeException e) { network = null; }
         worker.scheduleWithFixedDelay(() -> Updater.checkInBackground(this), 10, 15 * 60, TimeUnit.SECONDS);
         worker.scheduleWithFixedDelay(() -> PushService.register(this), 30, 60 * 60, TimeUnit.SECONDS);
     }
@@ -126,13 +180,15 @@ public class Monitor extends Service {
 
     public int onStartCommand(Intent i, int flags, int id) {
         if (i != null && "app.cadence.partner.PUSH_REFRESH".equals(i.getAction()) && !worker.isShutdown())
-            worker.execute(this::poll);
+            pollNow();
         return START_STICKY;
     }
 
     public void onDestroy() {
         running = false;
         worker.shutdownNow();
+        try { unregisterReceiver(wake); } catch (IllegalArgumentException ignored) {}
+        if (network != null) try { network.unregisterNetworkCallback(online); } catch (IllegalArgumentException ignored) {}
         super.onDestroy();
     }
 
@@ -195,10 +251,28 @@ public class Monitor extends Service {
         }
     }
 
+    /** The ongoing timer says the same thing as the app and the widgets. */
+    Notification liveNotification() {
+        Glance g = glance(prefs, readSavedData(prefs), System.currentTimeMillis());
+        String title = g.word.isEmpty() ? g.label : g.label + " " + g.word + (g.unit.isEmpty() ? "" : " " + g.unit);
+        Notification.Builder b = notification("live", title, g.when).setOngoing(true).setOnlyAlertOnce(true);
+        if (g.up > 0 || g.down > 0) b.setWhen(g.up + g.down).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(g.down > 0);
+        return b.build();
+    }
+
+    static String offStatus(ShiftSchedule schedule) {
+        if (schedule != null && schedule.isOffDay) {
+            return "weekend".equals(schedule.offReason) ? "Weekend · Paused" : "On leave · Paused";
+        }
+        return "Shift ended";
+    }
+
     void endShift(JSONObject d, ShiftSchedule schedule) {
         long nowMs = System.currentTimeMillis();
-        notifyShiftEndedIfNeeded(this, prefs, manager, d, nowMs, schedule);
-        prefs.edit().putString("status", "Shift ended").apply();
+        if (ShiftSchedule.isWorkday(d, ShiftSchedule.shiftDayKey(schedule.lastEndMs - 1))) {
+            notifyShiftEndedIfNeeded(this, prefs, manager, d, nowMs, schedule);
+        }
+        prefs.edit().putString("status", offStatus(schedule)).apply();
         stopForeground(STOP_FOREGROUND_REMOVE);
         manager.cancel(1);
         ShiftStartJob.schedule(this, schedule.nextStartMs);
@@ -269,49 +343,64 @@ public class Monitor extends Service {
     }
 
     static void refreshOnce(Context context) {
+        refreshOnce(context, null);
+    }
+
+    static void refreshOnce(Context context, java.util.function.Consumer<Boolean> onDone) {
         Context app = context.getApplicationContext();
         ONCE.execute(() -> {
-            SharedPreferences prefs = app.getSharedPreferences("live", 0);
-            NotificationManager nm = app.getSystemService(NotificationManager.class);
-            if (nm == null || !prefs.getBoolean("run", false) || !prefs.contains("code")) return;
+            boolean fetched = false;
             try {
-                JSONObject d = fetchSnapshot(prefs.getString("code", ""));
-                Main.flushPendingReplies(app);
-                boolean online = d.optBoolean("online");
-                long start = d.optLong("start");
-                prefs.edit().putString("data", d.toString()).apply();
-                syncReplyReceipts(prefs, d);
-                receiveMacReplies(app, prefs, nm, d);
-                long nowMs = System.currentTimeMillis();
-                ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
-                if (schedule.inShift || (online && start > 0)) {
-                    prefs.edit().putString("status", online ? "Live" : "HUD offline").apply();
-                    if (!running) try {
-                        app.startForegroundService(new Intent(app, Monitor.class));
-                    } catch (RuntimeException ignored) {}
-                } else {
-                    notifyShiftEndedIfNeeded(app, prefs, nm, d, nowMs, schedule);
-                    prefs.edit().putString("status", "Shift ended").apply();
-                    nm.cancel(1);
-                    ShiftStartJob.schedule(app, schedule.nextStartMs);
+                SharedPreferences prefs = app.getSharedPreferences("live", 0);
+                NotificationManager nm = app.getSystemService(NotificationManager.class);
+                if (nm == null || !prefs.getBoolean("run", false) || !prefs.contains("code")) return;
+                try {
+                    JSONObject d = fetchSnapshot(prefs.getString("code", ""));
+                    fetched = true;
+                    Main.flushPendingReplies(app);
+                    boolean online = d.optBoolean("online");
+                    long start = d.optLong("start");
+                    prefs.edit().putString("data", d.toString()).apply();
+                    syncReplyReceipts(prefs, d);
+                    receiveMacReplies(app, prefs, nm, d);
+                    long nowMs = System.currentTimeMillis();
+                    ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
+                    if (schedule.inShift || activeCall(d, nowMs)) {
+                        prefs.edit().putString("status", online ? "Live" : "HUD offline").apply();
+                        if (!running) try {
+                            app.startForegroundService(new Intent(app, Monitor.class));
+                        } catch (RuntimeException ignored) {}
+                        Widget.refresh(app);
+                    } else {
+                        if (ShiftSchedule.isWorkday(d, ShiftSchedule.shiftDayKey(schedule.lastEndMs - 1))) {
+                            notifyShiftEndedIfNeeded(app, prefs, nm, d, nowMs, schedule);
+                        }
+                        prefs.edit().putString("status", offStatus(schedule)).apply();
+                        nm.cancel(1);
+                        ShiftStartJob.schedule(app, schedule.nextStartMs);
+                        Widget.refresh(app);
+                    }
+                } catch (javax.crypto.AEADBadTagException e) {
+                    prefs.edit().putString("status", "Check pairing code").apply();
+                    Widget.refresh(app);
+                } catch (Exception e) {
+                    long nowMs = System.currentTimeMillis();
+                    JSONObject d = readSavedData(prefs);
+                    ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
+                    if (!schedule.inShift && !activeCall(d, nowMs)) {
+                        if (ShiftSchedule.isWorkday(d, ShiftSchedule.shiftDayKey(schedule.lastEndMs - 1))) {
+                            notifyShiftEndedIfNeeded(app, prefs, nm, d, nowMs, schedule);
+                        }
+                        prefs.edit().putString("status", offStatus(schedule)).apply();
+                        nm.cancel(1);
+                        ShiftStartJob.schedule(app, schedule.nextStartMs);
+                    } else {
+                        prefs.edit().putString("status", "Relay unreachable").apply();
+                    }
                     Widget.refresh(app);
                 }
-            } catch (javax.crypto.AEADBadTagException e) {
-                prefs.edit().putString("status", "Check pairing code").apply();
-                Widget.refresh(app);
-            } catch (Exception e) {
-                long nowMs = System.currentTimeMillis();
-                JSONObject d = readSavedData(prefs);
-                ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
-                if (!schedule.inShift) {
-                    notifyShiftEndedIfNeeded(app, prefs, nm, d, nowMs, schedule);
-                    prefs.edit().putString("status", "Shift ended").apply();
-                    nm.cancel(1);
-                    ShiftStartJob.schedule(app, schedule.nextStartMs);
-                } else {
-                    prefs.edit().putString("status", "Relay unreachable").apply();
-                }
-                Widget.refresh(app);
+            } finally {
+                if (onDone != null) onDone.accept(fetched);
             }
         });
     }
@@ -335,14 +424,15 @@ public class Monitor extends Service {
             long nowMs = System.currentTimeMillis();
             JSONObject d = readSavedData(prefs);
             ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
-            boolean activeCall = d.optBoolean("online") && d.optLong("start") > 0 && nowMs - d.optLong("seen") < 45000L;
-            if (!schedule.inShift && !activeCall) {
+            if (!schedule.inShift && !activeCall(d, nowMs)) {
                 endShift(d, schedule);
                 return;
             }
+            // One missed update isn't offline.
+            if (nowMs - d.optLong("seen") < Glance.STALE) message = "Live";
         }
         prefs.edit().putString("status", message).apply();
-        manager.notify(1, notification("live", "Cadence", message).setOngoing(true).build());
+        manager.notify(1, liveNotification());
         Widget.refresh(this);
     }
 
@@ -417,11 +507,29 @@ public class Monitor extends Service {
             if (!inForeground && enabled && recent) {
                 try {
                     manager.cancel(89);
+                    int notifId = 10000 + (id.hashCode() & 0x3fffffff);
                     Notification.Builder b = buildNotification(context, prefs, messageChannel, "Vadu 💌", text)
                         .setLargeIcon(android.graphics.BitmapFactory.decodeResource(context.getResources(), avatarPoseResource(context, item.optString("avatar", "booth_heart"))))
                         .setContentIntent(openChat(context))
+                        .setOnlyAlertOnce(true)
                         .setAutoCancel(true);
-                    manager.notify(10000 + (id.hashCode() & 0x3fffffff), b.build());
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        Intent replyIntent = new Intent(context, NotificationReplyReceiver.class)
+                            .setAction(NotificationReplyReceiver.ACTION_INLINE_REPLY)
+                            .putExtra(NotificationReplyReceiver.EXTRA_NOTIF_ID, notifId)
+                            .putExtra(NotificationReplyReceiver.EXTRA_MSG_ID, id)
+                            .putExtra(NotificationReplyReceiver.EXTRA_MSG_TEXT, text);
+                        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                        PendingIntent replyPi = PendingIntent.getBroadcast(context, notifId, replyIntent, piFlags);
+                        RemoteInput remoteInput = new RemoteInput.Builder(NotificationReplyReceiver.KEY_REPLY_TEXT)
+                            .setLabel("Reply to Vadu…")
+                            .build();
+                        Notification.Action replyAction = new Notification.Action.Builder((android.graphics.drawable.Icon) null, "Reply", replyPi)
+                            .addRemoteInput(remoteInput)
+                            .build();
+                        b.addAction(replyAction);
+                    }
+                    manager.notify(notifId, b.build());
                     notified++;
                 } catch (RuntimeException e) {
                     android.util.Log.e("Cadence", "Unable to show partner message", e);
@@ -442,16 +550,19 @@ public class Monitor extends Service {
         if (worker.isShutdown()) return;
         boolean online = d.optBoolean("online");
         long start = d.optLong("start"), finish = d.optLong("finished");
-        prefs.edit().putString("data", d.toString()).putString("status", online ? "Live" : "HUD offline").apply();
+        prefs.edit().putString("data", d.toString()).apply();
         syncReplyReceipts(prefs, d);
         receiveMacReplies(this, prefs, manager, d);
         long nowMs = System.currentTimeMillis();
         ShiftSchedule schedule = ShiftSchedule.fromData(d, nowMs);
         if (!online) {
-            if (!schedule.inShift) endShift(d, schedule);
-            else offline("HUD offline");
+            offline("HUD offline");
             return;
         }
+        prefs.edit().putString("status", "Live").apply();
+        JSONObject was = fields(old);
+        // After a short gap the alerts still work, but nothing that began long ago is announced as new.
+        boolean known = old.optBoolean("online") || was.has("start");
         if (!schedule.inShift && start == 0) {
             endShift(d, schedule);
             return;
@@ -474,19 +585,19 @@ public class Monitor extends Service {
             prefs.edit().putString("lastFreeTitle", freeMessage).putLong("lastFreeAt", finish).apply();
             alert("free", 2, freeMessage, "Portal idle since " + time(finish) + " · " + detail(d));
         }
-        if (start > 0 && old.optBoolean("online")) {
-            if (old.optLong("start") != start) alert("begin", 3, prefs.getString("startMessage", "Vadu is on a call"), detail(d));
-            if (d.optBoolean("ended") && !old.optBoolean("ended"))
+        if (start > 0 && known) {
+            if (was.optLong("start") != start && (old.optBoolean("online") || nowMs - start < 15 * 60000L)) alert("begin", 3, prefs.getString("startMessage", "Vadu is on a call"), detail(d));
+            if (d.optBoolean("ended") && !was.optBoolean("ended"))
                 alert("stream", 4, "Stream ended · Still working", detail(d));
         }
         long next = d.optLong("next"), remaining = next - nowMs;
         if (prefs.getString("mode", "jaanu").equals("vadu")) {
-            long oldNext = old.optLong("next"), oldStart = old.optLong("start");
-            if (old.optBoolean("online") && !inQuietHours()) {
+            long oldNext = was.optLong("next"), oldStart = was.optLong("start");
+            if (known && !inQuietHours()) {
                 if (next > nowMs && next != oldNext && prefs.getLong("vaduNext", 0) != next) {
                     prefs.edit().putLong("vaduNext", next).apply();
                     manager.notify(9, notification(channelFor("begin"), "Call on PC", "Scheduled for " + time(next)).setAutoCancel(true).build());
-                } else if (start > 0 && start != oldStart && !(oldNext > 0 && Math.abs(start - oldNext) < 30 * 60000L)) {
+                } else if (start > 0 && start != oldStart && (old.optBoolean("online") || nowMs - start < 15 * 60000L) && !(oldNext > 0 && Math.abs(start - oldNext) < 30 * 60000L)) {
                     manager.notify(9, notification(channelFor("begin"), "Call on PC", "Work has started.").setAutoCancel(true).build());
                 }
             }
@@ -501,9 +612,7 @@ public class Monitor extends Service {
             prefs.edit().putLong("plansNext", next).apply();
             alert("plans", 7, "Time for us? ❤️", "Free until the next call at " + time(next));
         }
-        manager.notify(1, notification("live", start > 0 ? "On call" : "Idle", detail(d))
-            .setWhen(start > 0 ? start : d.optLong("idle")).setShowWhen(true).setUsesChronometer(true)
-            .setOngoing(true).setOnlyAlertOnce(true).build());
+        manager.notify(1, liveNotification());
         Widget.refresh(this);
     }
 }

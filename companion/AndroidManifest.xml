@@ -1,6 +1,8 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.cadence.partner" android:versionCode="40" android:versionName="4.9">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.cadence.partner" android:versionCode="41" android:versionName="5.0">
  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
  <uses-permission android:name="android.permission.VIBRATE"/>
  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -9,7 +11,7 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <application android:label="Cadence" android:icon="@drawable/mark" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.NoActionBar">
   <provider android:name=".UpdateProvider" android:authorities="app.cadence.partner.update" android:exported="false" android:grantUriPermissions="true"/>
-  <activity android:name=".Main" android:exported="true">
+  <activity android:name=".Main" android:exported="true" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|fontScale">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
   </activity>
   <service android:name=".PushService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service>
@@ -18,9 +20,21 @@
   <service android:name=".Monitor" android:exported="false" android:foregroundServiceType="specialUse">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled continuous partner availability timer and call transition alerts"/>
   </service>
-  <receiver android:name=".Widget" android:exported="false" android:label="Cadence live">
+  <receiver android:name=".Widget" android:exported="false" android:label="Cadence medium">
    <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
    <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
   </receiver>
+  <receiver android:name=".WidgetSmall" android:exported="false" android:label="Cadence small">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_small"/>
+  </receiver>
+  <receiver android:name=".WidgetLarge" android:exported="false" android:label="Cadence large">
+   <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+   <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_large"/>
+  </receiver>
+  <receiver android:name=".BootReceiver" android:exported="false">
+   <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+  </receiver>
+  <receiver android:name=".NotificationReplyReceiver" android:exported="false"/>
  </application>
 </manifest>

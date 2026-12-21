@@ -27,11 +27,40 @@ ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 LOCK = threading.Lock()
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 REPLY_AVATARS = {"corner", "side", "bottom", "top", "tilt", "closeup", "half", "booth_heart", "booth_surprised", "booth_worried", "booth_question", "booth_thought", "booth_soft"}
+CHAT_REACTIONS = {"❤️", "🫶", "🥺", "😘", "😂", "🫂", ""}
 UUID4_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
 
 def shift_day(ms):
     return (datetime.datetime.fromtimestamp(ms / 1000, IST) - datetime.timedelta(hours=5)).date()
+
+
+def idle_since(data, previous, now_ms):
+    """When the current idle stretch began.
+
+    Worked out from what was actually recorded, so a quiet HUD (Mac asleep, tab throttled,
+    page reloaded) never restarts it: the last work of this shift day, else tonight's shift
+    start, else (before the shift) the first time the HUD was seen idle today.
+    """
+    today = shift_day(now_ms)
+
+    def this_shift(ms):
+        return isinstance(ms, (int, float)) and 0 < ms <= now_ms and shift_day(ms) == today
+
+    ended = [r.get("end") for r in data.get("history", []) if isinstance(r, dict)] + [data.get("finished")]
+    ended = [ms for ms in ended if this_shift(ms)]
+    if ended:
+        return int(max(ended))
+    ledger = data.get("ledger")
+    shift = ledger.get("shift") if isinstance(ledger, dict) else None
+    start = str((shift or {}).get("start") or "")
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", start):
+        start = "18:30"
+    shift_start = int(datetime.datetime.combine(today, datetime.time.fromisoformat(start), IST).timestamp() * 1000)
+    if now_ms >= shift_start:
+        return shift_start
+    seen = previous.get("idle") if isinstance(previous, dict) else None
+    return int(seen) if this_shift(seen) else now_ms
 
 
 def prune_chat(data, now_ms):
@@ -79,6 +108,17 @@ def prune_chat(data, now_ms):
                 changed = True
         if rolled and data.get("vaduTypingUntil"):
             data["vaduTypingUntil"] = 0
+            changed = True
+
+    if isinstance(data.get("chatReactions"), dict):
+        live_ids = {x.get("id") for x in data.get("replies", []) if isinstance(x, dict) and x.get("id")}
+        live_ids |= {x.get("id") for x in data.get("macReplies", []) if isinstance(x, dict) and x.get("id")}
+        if isinstance(data.get("reply"), dict) and data["reply"].get("id"):
+            live_ids.add(data["reply"]["id"])
+        old_rx = data["chatReactions"]
+        kept_rx = {k: v for k, v in old_rx.items() if k in live_ids and isinstance(v, dict) and v}
+        if len(kept_rx) != len(old_rx):
+            data["chatReactions"] = kept_rx
             changed = True
 
     if data.get("chatDay") != today_key:
@@ -145,6 +185,21 @@ def _valid_iso_date(val):
 
 def _valid_clean_str(val, max_len):
     return isinstance(val, str) and len(val) <= max_len and not any(ord(c) < 32 for c in val)
+
+
+def _sanitize_reply_to(val):
+    if val is None:
+        return None
+    if not isinstance(val, dict):
+        raise ValueError("invalid replyTo")
+    rid = val.get("id")
+    sender = val.get("from")
+    text = val.get("text")
+    if (not _valid_clean_str(rid, 80) or not rid.strip()
+            or sender not in ("jaanu", "vadu")
+            or not _valid_clean_str(text, 160) or not text.strip()):
+        raise ValueError("invalid replyTo")
+    return {"id": rid.strip(), "from": sender, "text": text.strip()}
 
 
 def _prepare_command(command):
@@ -380,6 +435,7 @@ class Handler(SimpleHTTPRequestHandler):
                     "replies": data.get("replies", [data["reply"]] if data.get("reply") else []),
                     "macReplies": data.get("macReplies", []),
                     "macReplyReceipts": data.get("macReplyReceipts", []),
+                    "chatReactions": data.get("chatReactions") if isinstance(data.get("chatReactions"), dict) else {},
                 })
         if self.path.startswith("/api/data"):
             with LOCK:
@@ -420,6 +476,10 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path == "/api/reply":
             avatar = body.get("avatar", "booth_heart") if isinstance(body, dict) else None
             cid, text, at = (body.get(k) for k in ("id", "text", "at")) if isinstance(body, dict) else (None, None, None)
+            try:
+                reply_to = _sanitize_reply_to(body.get("replyTo")) if isinstance(body, dict) else None
+            except ValueError:
+                return self.send_json({"error": "invalid reply"}, 400)
             if (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)
                     or not isinstance(avatar, str) or avatar not in REPLY_AVATARS
                     or not isinstance(text, str) or not text.strip() or len(text) > 160
@@ -432,8 +492,11 @@ class Handler(SimpleHTTPRequestHandler):
                 pruned = prune_chat(data, now_ms)
                 ids = data.setdefault("replyIds", [])
                 if cid not in ids:
-                    data["reply"] = {"id": cid, "text": text.strip(), "at": at, "avatar": avatar}
-                    data["replies"] = (data.get("replies", []) + [data["reply"]])[-200:]
+                    entry = {"id": cid, "text": text.strip(), "at": at, "avatar": avatar}
+                    if reply_to is not None:
+                        entry["replyTo"] = reply_to
+                    data["reply"] = entry
+                    data["replies"] = (data.get("replies", []) + [entry])[-200:]
                     data["replyIds"] = (ids + [cid])[-200:]
                     prune_chat(data, now_ms)
                     write_data(data)
@@ -487,6 +550,10 @@ class Handler(SimpleHTTPRequestHandler):
             cid = body.get("id")
             if cid is not None and (not isinstance(cid, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", cid)):
                 return self.send_json({"error": "invalid message id"}, 400)
+            try:
+                reply_to = _sanitize_reply_to(body.get("replyTo"))
+            except ValueError:
+                return self.send_json({"error": "invalid replyTo"}, 400)
             text = body.get("text")
             avatar = body.get("avatar", "booth_heart")
             if avatar is None:
@@ -502,6 +569,8 @@ class Handler(SimpleHTTPRequestHandler):
                 existing_replies = data.get("macReplies", [])
                 if msg_id not in mac_ids and not any(isinstance(m, dict) and m.get("id") == msg_id for m in existing_replies):
                     message = {"id": msg_id, "text": text.strip(), "at": now_ms, "avatar": avatar}
+                    if reply_to is not None:
+                        message["replyTo"] = reply_to
                     data["macReplies"] = (existing_replies + [message])[-200:]
                     data["macReplyIds"] = (mac_ids + [msg_id])[-200:]
                     data["vaduTypingUntil"] = 0
@@ -509,6 +578,9 @@ class Handler(SimpleHTTPRequestHandler):
                 elif pruned:
                     write_data(data)
             return self.send_json({"ok": True})
+        if self.path in ("/api/chat-react", "/api/reply-react"):
+            sender = "vadu" if self.path == "/api/chat-react" else "jaanu"
+            return self._handle_chat_react(body, sender)
         if self.path == "/api/mac-reply-receipt":
             if not isinstance(body, dict):
                 return self.send_json({"error": "invalid receipt"}, 400)
@@ -599,6 +671,7 @@ class Handler(SimpleHTTPRequestHandler):
                 prune_chat(data, now)
                 state = body.get("presence") if isinstance(body, dict) else None
                 previous = data.get("presence") or {}
+                last_presence, idle = previous, None
                 if now - data.get("hudSeen", 0) >= 45000 or not isinstance(state, dict):
                     data.pop("activeSince", None)
                     previous = {}
@@ -608,7 +681,7 @@ class Handler(SimpleHTTPRequestHandler):
                     elif state.get("portalIdle") and data.pop("activeSince", None):
                         data["finished"] = now
                     if not state.get("start"):
-                        state["idle"] = previous.get("idle") or now
+                        idle = state["idle"] = idle_since(data, last_presence, now)
                     data["presence"] = state
                 else:
                     data.pop("presence", None)
@@ -618,8 +691,49 @@ class Handler(SimpleHTTPRequestHandler):
                 if data["live"]:
                     data["live"]["at"] = int(time.time() * 1000)
                 write_data(data)
-            return self.send_json({"ok": True})
+            return self.send_json({"ok": True, "idle": idle} if idle else {"ok": True})
         return self.send_json({"error": "not found"}, 404)
+
+    def _handle_chat_react(self, body, sender):
+        if not isinstance(body, dict):
+            return self.send_json({"error": "invalid reaction"}, 400)
+        target_id = body.get("targetId")
+        emoji = body.get("emoji")
+        if (not _valid_clean_str(target_id, 80) or not target_id.strip()
+                or not isinstance(emoji, str) or emoji not in CHAT_REACTIONS):
+            return self.send_json({"error": "invalid reaction"}, 400)
+        target_id = target_id.strip()
+        with LOCK:
+            data = read_data()
+            pruned = prune_chat(data, int(time.time() * 1000))
+            known_ids = {x for x in data.get("replyIds", []) if isinstance(x, str)}
+            known_ids |= {x for x in data.get("macReplyIds", []) if isinstance(x, str)}
+            known_ids |= {m.get("id") for m in data.get("replies", []) if isinstance(m, dict) and isinstance(m.get("id"), str)}
+            known_ids |= {m.get("id") for m in data.get("macReplies", []) if isinstance(m, dict) and isinstance(m.get("id"), str)}
+            if isinstance(data.get("reply"), dict) and isinstance(data["reply"].get("id"), str):
+                known_ids.add(data["reply"]["id"])
+            if target_id not in known_ids:
+                if pruned:
+                    write_data(data)
+                return self.send_json({"error": "unknown target message"}, 404)
+            reactions = data.setdefault("chatReactions", {})
+            if not isinstance(reactions, dict):
+                reactions = {}
+                data["chatReactions"] = reactions
+            entry = reactions.get(target_id)
+            if not isinstance(entry, dict):
+                entry = {}
+            if emoji == "":
+                entry.pop(sender, None)
+                if not entry:
+                    reactions.pop(target_id, None)
+                else:
+                    reactions[target_id] = entry
+            else:
+                entry[sender] = emoji
+                reactions[target_id] = entry
+            write_data(data)
+        return self.send_json({"ok": True})
 
     def do_PUT(self):
         if not self.write_ok():

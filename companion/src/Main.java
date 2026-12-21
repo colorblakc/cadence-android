@@ -22,6 +22,7 @@ import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import android.util.Base64;
+import android.view.HapticFeedbackConstants;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.*;
@@ -71,31 +72,51 @@ public class Main extends Activity {
         page.setVerticalScrollBarEnabled(false);
         page.setHorizontalScrollBarEnabled(false);
         page.setBackgroundColor(0xff060607);
-        // Inset the native viewport. WebView padding cannot keep fixed HTML
-        // headers clear of Android's edge-to-edge status bar and cutout.
-        FrameLayout viewport=new FrameLayout(this);
-        viewport.setBackgroundColor(0xff090a0e);
+        // Edge to edge: the page draws under the system bars and keeps clear of them
+        // with --inset-top / --inset-bottom. Side and keyboard insets pad the container.
+        viewport=new FrameLayout(this);
+        viewport.setBackgroundColor(WINDOW_BG);
         viewport.addView(page,new FrameLayout.LayoutParams(-1,-1));
-        if(Build.VERSION.SDK_INT>=30){
-            getWindow().setDecorFitsSystemWindows(false);
-            viewport.setOnApplyWindowInsetsListener((v,insets)->{
-                int bars=WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-                android.graphics.Insets safe=insets.getInsetsIgnoringVisibility(bars);
-                int bottom=Math.max(safe.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom);
-                v.setPadding(safe.left,safe.top,safe.right,bottom);
-                return WindowInsets.CONSUMED;
-            });
-        }else{
-            viewport.setFitsSystemWindows(true);
-        }
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(WINDOW_BG));
+        viewport.setOnApplyWindowInsetsListener((v,insets)->{
+            int left,top,right,bars,ime;
+            if(Build.VERSION.SDK_INT>=30){
+                int types=WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+                android.graphics.Insets safe=insets.getInsetsIgnoringVisibility(types);
+                left=safe.left;top=safe.top;right=safe.right;bars=safe.bottom;
+                ime=insets.getInsets(WindowInsets.Type.ime()).bottom;
+            }else{
+                left=insets.getSystemWindowInsetLeft();top=insets.getSystemWindowInsetTop();
+                right=insets.getSystemWindowInsetRight();
+                bars=insets.getStableInsetBottom();
+                ime=Edge.legacyIme(insets.getSystemWindowInsetBottom(),bars);
+                if(Build.VERSION.SDK_INT>=28 && insets.getDisplayCutout()!=null){
+                    android.view.DisplayCutout cut=insets.getDisplayCutout();
+                    left=Math.max(left,cut.getSafeInsetLeft());top=Math.max(top,cut.getSafeInsetTop());
+                    right=Math.max(right,cut.getSafeInsetRight());
+                    bars=Math.max(bars,cut.getSafeInsetBottom());
+                }
+            }
+            int[] plan=Edge.plan(left,top,right,bars,ime);
+            v.setPadding(plan[0],plan[1],plan[2],plan[3]);
+            insetsScript=Edge.script(plan[4],plan[5],plan[6]==1,getResources().getDisplayMetrics().density);
+            page.evaluateJavascript(insetsScript,null);
+            return Build.VERSION.SDK_INT>=30?WindowInsets.CONSUMED:insets.consumeSystemWindowInsets();
+        });
         page.getSettings().setJavaScriptEnabled(true);
         page.getSettings().setDomStorageEnabled(true);
         page.getSettings().setBlockNetworkLoads(true);
+        page.getSettings().setTextZoom(Math.min(page.getSettings().getTextZoom(),130)); // the pages fit up to this size
         page.setWebViewClient(new WebViewClient(){
             public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+            // Insets usually arrive before the page exists, so send them again once it has loaded.
+            @Override public void onPageFinished(WebView v,String url){
+                if(!insetsScript.isEmpty())v.evaluateJavascript(insetsScript,null);
+            }
         });
         page.addJavascriptInterface(this,"Phone");
         setContentView(viewport);
+        edgeToEdge();
         viewport.requestApplyInsets();
         page.loadUrl("file:///android_asset/index.html");
         if(prefs.contains("host"))prefs.edit().remove("host").remove("token").remove("data").putBoolean("run",false).putString("status","Enter new pairing code").apply();
@@ -125,8 +146,68 @@ public class Main extends Activity {
         foregroundHandler.removeCallbacks(foregroundRefresh);
         super.onPause();
     }
+    private static final int WINDOW_BG=0xff060607;
+    private volatile String insetsScript="";
+    private FrameLayout viewport;
+    // density is in configChanges: re-run the insets so the CSS pixel values are recomputed.
+    @Override public void onConfigurationChanged(android.content.res.Configuration c){
+        super.onConfigurationChanged(c);
+        if(viewport!=null)viewport.requestApplyInsets();
+    }
+    /** Pure window-inset maths, kept free of Android types so a plain JVM can check it. */
+    static final class Edge{
+        /** Device pixels to a CSS length, e.g. 63px at 2.625 density gives "24px". */
+        static String px(int device,float density){
+            double v=Math.round(device/(density>0?density:1f)*100.0)/100.0;
+            String t=String.format(java.util.Locale.ROOT,"%.2f",v);
+            if(t.contains("."))t=t.replaceAll("0+$","").replaceAll("\\.$","");
+            return t+"px";
+        }
+        /** JS that sets the two inset variables and the kb class (keyboard open); harmless if the document is not there yet. */
+        static String script(int topPx,int bottomPx,boolean keyboard,float density){
+            return "(function(){var d=document.documentElement;if(!d)return;"
+                +"d.style.setProperty('--inset-top','"+px(topPx,density)+"');"
+                +"d.style.setProperty('--inset-bottom','"+px(bottomPx,density)+"');"
+                +"d.classList.toggle('kb',"+keyboard+");})()";
+        }
+        /** API 26-29: with the nav bar laid out behind, the system bottom inset is the keyboard height from the
+         *  screen bottom (nav bar included) while a keyboard is up, else the nav bar alone. */
+        static int legacyIme(int systemBottom,int stableBottom){return systemBottom>stableBottom?systemBottom:0;}
+        /** {padLeft,padTop,padRight,padBottom, cssTop,cssBottom} in device px, then 1 while the keyboard is open. With the keyboard open the
+         *  container shrinks by its height and the page's bottom inset is 0; otherwise the page owns it. */
+        static int[] plan(int left,int top,int right,int barsBottom,int imeBottom){
+            if(imeBottom>0)return new int[]{left,0,right,imeBottom,top,0,1};
+            return new int[]{left,0,right,0,top,barsBottom,0};
+        }
+    }
+    @SuppressWarnings("deprecation")
+    private void edgeToEdge(){
+        android.view.Window w=getWindow();
+        w.setStatusBarColor(0);
+        w.setNavigationBarColor(0);
+        if(Build.VERSION.SDK_INT>=29){w.setStatusBarContrastEnforced(false);w.setNavigationBarContrastEnforced(false);}
+        if(Build.VERSION.SDK_INT>=30){
+            w.setDecorFitsSystemWindows(false);
+            android.view.WindowManager.LayoutParams lp=w.getAttributes();
+            lp.layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            w.setAttributes(lp);
+            android.view.WindowInsetsController c=w.getInsetsController();
+            // Dark app only: light icons, so clear the "light bars" appearance.
+            if(c!=null)c.setSystemBarsAppearance(0,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        }else{
+            if(Build.VERSION.SDK_INT>=28){
+                android.view.WindowManager.LayoutParams lp=w.getAttributes();
+                lp.layoutInDisplayCutoutMode=android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+            // Never set SYSTEM_UI_FLAG_LIGHT_*: the icons stay light.
+            w.getDecorView().setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                |android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN|android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
     @Override public void onBackPressed(){
-        page.evaluateJavascript("(typeof settingsPage !== 'undefined' && settingsPage) ? (settingsNavigate(''), true) : false", result->{
+        page.evaluateJavascript("(function(){try{return typeof window.cadenceBack==='function'&&window.cadenceBack()===true;}catch(e){return false;}})()",result->{
             if(!"true".equals(result))super.onBackPressed();
         });
     }
@@ -170,7 +251,8 @@ public class Main extends Activity {
     @JavascriptInterface public void openSettings(String kind){
         runOnUiThread(()->{
             Intent intent;
-            if(kind.equals("battery")) intent=new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+            if(kind.equals("exempt")) intent=new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:"+getPackageName()));
+            else if(kind.equals("battery")) intent=new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
             else if(kind.equals("live") || kind.equals("finished")) intent=new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()).putExtra(Settings.EXTRA_CHANNEL_ID,kind.equals("live")?"live":Sounds.channel(this));
             else if(kind.equals("app")) intent=new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()));
@@ -440,7 +522,12 @@ public class Main extends Activity {
                     if(queue.length()==0)break;
                     head=queue.optJSONObject(0);
                 }
-                if(head==null||head.optString("id","").isEmpty()||head.optString("text","").isEmpty()){
+                String headType=head==null?"":head.optString("type","");
+                boolean validHead=head!=null&&!head.optString("id","").isEmpty()
+                    &&("react".equals(headType)
+                        ?(!head.optString("targetId","").isEmpty()&&head.has("emoji"))
+                        :!head.optString("text","").isEmpty());
+                if(!validHead){
                     removeQueueHead(prefs,"pendingReplies",null);
                     continue;
                 }
@@ -452,11 +539,9 @@ public class Main extends Activity {
                     return;
                 }
                 try{
-                    JSONObject payload=new JSONObject()
-                        .put("id",id)
-                        .put("text",head.optString("text"))
-                        .put("avatar",head.optString("avatar","booth_heart"))
-                        .put("at",head.optLong("at",System.currentTimeMillis()));
+                    JSONObject payload=new JSONObject(head.toString());
+                    if(!payload.has("at"))payload.put("at",System.currentTimeMillis());
+                    if(!"react".equals(headType)&&!payload.has("avatar"))payload.put("avatar","booth_heart");
                     int status=putEncryptedToReplies(code,payload);
                     if(status==200||status==201||status==204){
                         removeQueueHead(prefs,"pendingReplies",id);
@@ -546,11 +631,17 @@ public class Main extends Activity {
     @JavascriptInterface public String pendingReplies(){
         synchronized(REPLY_LOCK){return readPendingReplies(prefs).toString();}
     }
+    @JavascriptInterface public String recentReplies(){
+        synchronized(REPLY_LOCK){return readJsonArray(prefs,"recentReplies").toString();}
+    }
     @JavascriptInterface public String consumeOpenTab(){
         String t=pendingTab;pendingTab="";return t==null?"":t;
     }
-    @JavascriptInterface public boolean sendReply(String text,String avatar){
-        if(!"jaanu".equals(mode()))return false;
+    static boolean enqueueReplyFromNotification(Context context,String text,String avatar,JSONObject replyTo){
+        if(context==null)return false;
+        Context app=context.getApplicationContext();
+        SharedPreferences prefs=app.getSharedPreferences("live",0);
+        if(!"jaanu".equals(prefs.getString("mode","jaanu")))return false;
         String value=text==null?"":text.replace("\r\n","\n").replace("\r","\n").trim();
         String code=prefs.getString("code","");
         if(avatar==null||!avatar.matches(REPLY_AVATAR_PATTERN))avatar="booth_heart";
@@ -563,14 +654,89 @@ public class Main extends Activity {
         synchronized(REPLY_LOCK){
             JSONArray queue=readPendingReplies(prefs);
             try{
-                queue.put(new JSONObject().put("id",id).put("text",value).put("avatar",avatar).put("at",at));
+                JSONObject item=new JSONObject().put("id",id).put("text",value).put("avatar",avatar).put("at",at);
+                if(replyTo!=null&&(!replyTo.optString("id","").trim().isEmpty()||!replyTo.optString("text","").trim().isEmpty())){
+                    // The Mac only accepts one-line quotes.
+                    item.put("replyTo",new JSONObject(replyTo.toString())
+                        .put("text",replyTo.optString("text","").replaceAll("\\s+"," ").trim()));
+                }
+                queue.put(item);
+                JSONArray recent=readJsonArray(prefs,"recentReplies"),kept=new JSONArray();
+                for(int i=Math.max(0,recent.length()-49);i<recent.length();i++)kept.put(recent.get(i));
+                prefs.edit().putString("recentReplies",kept.put(item).toString()).apply();
             }catch(Exception ignored){
                 return false;
             }
-            prefs.edit().putString("pendingReplies",queue.toString()).putString("replyLastId",id).putLong("replyLastAt",at).putString("replyStatus","Sending…").apply();
+            prefs.edit()
+                .putString("pendingReplies",queue.toString())
+                .putString("replyLastId",id)
+                .putLong("replyLastAt",at)
+                .putString("replyStatus","Sending…")
+                .putString("lastReplyAvatar",avatar)
+                .apply();
+        }
+        flushPendingReplies(app);
+        return true;
+    }
+    @JavascriptInterface public boolean sendReply(String text,String avatar){
+        return sendReplyWithQuote(text,avatar,null);
+    }
+    @JavascriptInterface public boolean sendReplyWithQuote(String text,String avatar,String replyToJson){
+        JSONObject replyTo=null;
+        if(replyToJson!=null){
+            String trimmed=replyToJson.trim();
+            if(!trimmed.isEmpty()&&!"null".equals(trimmed)){
+                try{
+                    JSONObject raw=new JSONObject(trimmed);
+                    String qId=raw.optString("id","").trim();
+                    String qFrom=raw.optString("from","").trim();
+                    String qText=raw.optString("text","").trim();
+                    if(!qId.isEmpty()||!qText.isEmpty()){
+                        replyTo=new JSONObject();
+                        if(!qId.isEmpty())replyTo.put("id",qId);
+                        if(!qFrom.isEmpty())replyTo.put("from",qFrom);
+                        if(!qText.isEmpty())replyTo.put("text",qText);
+                    }
+                }catch(Exception ignored){}
+            }
+        }
+        return enqueueReplyFromNotification(this,text,avatar,replyTo);
+    }
+    @JavascriptInterface public boolean sendReaction(String targetId,String emoji){
+        if(!"jaanu".equals(mode()))return false;
+        String target=targetId==null?"":targetId.trim();
+        String icon=emoji==null?"":emoji.trim();
+        String code=prefs.getString("code","");
+        if(target.isEmpty()||icon.codePointCount(0,icon.length())>16||code.isEmpty()){
+            return false;
+        }
+        String id=UUID.randomUUID().toString();
+        long at=System.currentTimeMillis();
+        synchronized(REPLY_LOCK){
+            JSONArray queue=readPendingReplies(prefs);
+            try{
+                queue.put(new JSONObject().put("id",id).put("type","react").put("targetId",target).put("emoji",icon).put("at",at));
+            }catch(Exception ignored){
+                return false;
+            }
+            prefs.edit().putString("pendingReplies",queue.toString()).apply();
         }
         flushPendingReplies(this);
         return true;
+    }
+    @JavascriptInterface public void haptic(String kind){
+        final int effect;
+        if("confirm".equals(kind)){
+            effect=Build.VERSION.SDK_INT>=30?HapticFeedbackConstants.CONFIRM:HapticFeedbackConstants.VIRTUAL_KEY;
+        }else if("warning".equals(kind)){
+            effect=Build.VERSION.SDK_INT>=30?HapticFeedbackConstants.REJECT:HapticFeedbackConstants.LONG_PRESS;
+        }else{
+            effect=HapticFeedbackConstants.CLOCK_TICK;
+        }
+        page.post(()->page.performHapticFeedback(effect));
+    }
+    @JavascriptInterface public void forceSync(){
+        Monitor.refreshOnce(this,ok->page.post(()->page.evaluateJavascript("window.__onForceSyncDone&&window.__onForceSyncDone("+ok+")",null)));
     }
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String jaanuClassic(){return prefs.getString("jaanuClassic","");}
@@ -655,10 +821,14 @@ public class Main extends Activity {
         long nowMs=System.currentTimeMillis();
         JSONObject d=Monitor.readSavedData(prefs);
         ShiftSchedule schedule=ShiftSchedule.fromData(d,nowMs);
-        boolean activeCall=d.optBoolean("online") && d.optLong("start")>0 && nowMs-d.optLong("seen")<45000L;
-        if(schedule.inShift || activeCall){
+        if(schedule.inShift || Monitor.activeCall(d,nowMs)){
             if(!Monitor.running)try{start();}catch(RuntimeException e){prefs.edit().putString("status","Monitoring paused · open settings to reconnect").apply();}
         }else{
+            if(schedule.isOffDay){
+                prefs.edit().putString("status",Monitor.offStatus(schedule)).apply();
+                NotificationManager nm=getSystemService(NotificationManager.class);
+                if(nm!=null)nm.cancel(1);
+            }
             Monitor.refreshOnce(this);
         }
     }

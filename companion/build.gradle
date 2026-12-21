@@ -1,7 +1,8 @@
 plugins { id 'com.android.application' version '8.7.3' }
 android {
  namespace 'app.cadence.partner'
- compileSdk 35
+ // Another installed platform can compile the app: ./gradlew -Pcadence.compileSdk=36 assembleRelease
+ compileSdk ((findProperty('cadence.compileSdk') ?: 35) as int)
  buildToolsVersion '35.0.0'
  defaultConfig { applicationId 'app.cadence.partner'; minSdk 26; targetSdk 35 }
  sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res','fcm/res']; assets.srcDirs = [layout.buildDirectory.dir('cadenceAssets')] } }
