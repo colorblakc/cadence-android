@@ -82,6 +82,17 @@
     return html;
   }
 
+  /* Vadu's newest message tonight; a tap opens the chat. */
+  function latest(d, o) {
+    var all = Array.isArray(d.macReplies) ? d.macReplies : [], m = null;
+    all.forEach(function (x) {
+      if (x && typeof x.text === "string" && x.text.trim() && Number(x.at) > 0 && Number(x.at) <= o.now + 5 * 60000 && View.dayKey(Number(x.at)) === View.dayKey(o.now) && (!m || x.at > m.at)) m = x;
+    });
+    if (!m || !o.live) return "";
+    var pose = POSES.indexOf(m.avatar) < 0 ? "booth_soft" : m.avatar, text = m.text.trim();
+    return '<button type="button" class="c-note c-msg" onclick="select(\'chat\')"><img src="avatars/vadu_' + pose + '.png" alt=""><div><h2>From Vadu<span>' + Status.time(Number(m.at)) + "</span></h2><p>" + esc(text.length > 140 ? text.slice(0, 139) + "…" : text) + "</p></div></button>";
+  }
+
   function now(d, o) {
     d = d || {};
     var T = o.now, f = View.fields(d), opt = { mode: "jaanu", now: T, paired: o.paired, paused: o.paused };
@@ -91,15 +102,14 @@
     if (o.paired === false) return hero.html + (o.pairForm || "");
 
     var html = "";
-    if (onCall) html += View.tiles([["Files left", f.left == null ? "—" : esc(f.left), "orange", true], ["On this call", start ? View.length(T - start) : "—", "acc"]]);
-    else if (free) html += View.tiles([["Free so far", View.length(T - (Number(f.idle) || Number(d.seen) || T)), "acc", true], ["Calls tonight", tonight.length, "violet"]]);
-    html += notes(d, o, o.live && Number(d.start) || 0, o.live && d.next > T ? d.next : 0);
+    html += notes(d, o, o.live && Number(d.start) || 0, o.live && d.next > T ? d.next : 0) + latest(d, o);
     if (away) {
       var past = rows.filter(function (r) { return r.k <= View.dayKey(T); }), k = past.length ? past[past.length - 1].k : "";
       html += k ? night("Last night Vadu worked", onNight(rows, k), o, false) : '<section class="c-card"><h2>Last night Vadu worked</h2><small>No calls recorded</small></section>';
     } else {
-      html += '<section class="c-card"><h2>Tonight</h2><small>' + (tonight.length ? plural(tonight.length, "call") : "No calls yet") + "</small>" + list(tonight, o.selected, T, free) +
-        '<div class="c-next"><span>Next call</span><b>' + (o.live && d.next > T ? (View.dayKey(d.next) === View.dayKey(T) ? "" : new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", weekday: "long" }).format(new Date(d.next)) + ", ") + View.hour(d.next) : "No time shown") + "</b></div></section>";
+      /* The panel above already says when the next call is while Vadu is free. */
+      var later = onCall && o.live && d.next > T ? '<div class="c-next"><span>Next call</span><b>' + (View.dayKey(d.next) === View.dayKey(T) ? "" : new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", weekday: "long" }).format(new Date(d.next)) + ", ") + View.hour(d.next) + "</b></div>" : "";
+      html += '<section class="c-card"><h2>Tonight</h2><small>' + (tonight.length ? plural(tonight.length, "call") : "No calls yet") + "</small>" + list(tonight, o.selected, T, free) + later + "</section>";
     }
     return hero.html + '<div class="c-body">' + html + "</div>";
   }

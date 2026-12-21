@@ -95,9 +95,10 @@
     if (g.key === "off") return "Alerts are paused until then";
     if (g.key === "lost") return J ? "Still trying to reach Vadu’s Mac" : "Your Mac may be asleep, still trying";
     if (J) {
-      if (g.key === "next") return "That’s the next call";
+      var idle = Number(f.idle) || 0;
+      if (g.key === "next") return "That’s the next call" + (idle && o.now - idle >= 60000 ? ". Free for " + length(o.now - idle) + " so far" : "");
       if (g.key === "call") return [f.mine == null ? "" : f.mine + " assigned", f.ended === false ? "The stream is still going" : ""].filter(Boolean).join(". ");
-      if (g.key === "fin") return "Stream ended" + (f.left == null ? "" : ", " + files(f.left));
+      if (g.key === "fin") return "Stream ended" + (f.left == null ? "" : ", " + files(f.left)) + (Number(f.start) ? ". On this call for " + length(o.now - Number(f.start)) : "");
       return g.key === "idle" ? "No next call shown yet" : "";
     }
     var name = callName(f), wait = waiting(f);

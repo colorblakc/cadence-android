@@ -32,9 +32,24 @@ public class Monitor extends Service {
         try { worker.execute(this::safePoll); } catch (RejectedExecutionException ignored) {}
     }
 
+    private long polledMs, gapMs = 5_000L; // only the worker thread touches these
+
+    /** The timer's turn, every 5 s: skipped while nothing can change soon, unless the app is open. */
+    private void timedPoll() {
+        if (!Main.foreground && System.currentTimeMillis() - polledMs < gapMs - 1_000L) return;
+        safePoll();
+    }
+
     /** Anything thrown out of a repeating task cancels it for good, and the app would stay offline until it is reopened. */
     private void safePoll() {
+        polledMs = System.currentTimeMillis();
         try { poll(); } catch (RuntimeException e) { android.util.Log.e("Cadence", "Update failed", e); }
+        try {
+            long now = System.currentTimeMillis();
+            JSONObject d = readSavedData(prefs);
+            ShiftSchedule s = ShiftSchedule.fromData(d, now);
+            gapMs = Glance.pollGap(Main.foreground, s.inShift, activeCall(d, now), now, s.nextStartMs, fields(d).optLong("next"), s.lastEndMs);
+        } catch (RuntimeException e) { gapMs = 5_000L; }
     }
 
     public IBinder onBind(Intent i) { return null; }
@@ -157,7 +172,7 @@ public class Monitor extends Service {
         Sounds.etaChannel(this);
         Sounds.chatChannel(this);
         startForeground(1, liveNotification());
-        worker.scheduleWithFixedDelay(this::safePoll, 0, 5, TimeUnit.SECONDS);
+        worker.scheduleWithFixedDelay(this::timedPoll, 0, 5, TimeUnit.SECONDS);
         // Don't wait for the next turn when there is a reason to look now: the network is back, or the screen came on.
         registerReceiver(wake, new IntentFilter(Intent.ACTION_SCREEN_ON));
         network = getSystemService(ConnectivityManager.class);

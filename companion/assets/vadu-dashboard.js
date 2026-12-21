@@ -966,7 +966,7 @@
     }
     if (dayRecs.length) {
       var callSec = focus ? focus.callSec : callTotal(cl);
-      html += (free || live || focus ? h2(focus ? esc(focus.ticker) : "So far", focus && focus.event ? esc(focus.event) : "") : "") + View.tiles([
+      html += (focus ? h2(esc(focus.ticker), focus.event ? esc(focus.event) : "") : "") + View.tiles([
         ["Your audio", esc(shortMin(s.audio)) + (callSec ? "<small> of " + esc(shortMin(callSec)) + "</small>" : ""), "blue"],
         ["Time spent", esc(hm(s.work)), "violet"], ["Sets", s.sets, "pink"], ["Average pace", esc(xx(s.tat)), ptone(s.tat), true]
       ]);
@@ -1124,7 +1124,7 @@
         : n <= 31 ? (idx === 0 || idx === nights.length - 1 || +k.slice(8, 10) % 5 === 0 ? +k.slice(8, 10) : "")
           : (k.slice(8, 10) === "01" ? fmtKey(k, { month: "short" }) : "");
       return '<button type="button" data-vd-night="' + k + '" aria-pressed="' + (k === sel) + '" aria-label="' + esc(fmtKey(k, { day: "numeric", month: "short" }) + ", " + mins(p.audio)) + '">' +
-        '<i style="height:' + (p.audio ? Math.max(4, p.audio / maxA * 100).toFixed(1) + "%" : "3px") + '"></i><span>' + esc(lab) + "</span></button>";
+        '<i' + (n <= 7 && p.audio ? ' data-m="' + esc(shortMin(p.audio)) + '"' : "") + ' style="height:' + (p.audio ? Math.max(4, p.audio / maxA * 100).toFixed(1) + "%" : "3px") + '"></i><span>' + esc(lab) + "</span></button>";
     }).join("");
     var p = per[sel];
     return '<div class="c-page">' + head("Calls", esc(hrs(tot.audio)) + " of your audio in the last " + (n === 7 ? "7 nights" : n === 30 ? "month" : "3 months")) + cutNote(nights[0]) +
@@ -1351,7 +1351,7 @@
     pct = Math.min(100, Math.max(0, pct));
     return '<div class="c-page">' + head(esc(title), esc(detail)) + (s.valid ? cutNote(cfg.start) : "") +
       (s.valid ? (seasonTicks(l, s) || '<div class="c-progress"><i style="width:' + pct.toFixed(1) + '%"></i></div>') + '<div class="c-ends"><span>' + esc(short(a)) + "</span><span>" + Math.round(pct) + "% " + (s.phase === "complete" && s.gap ? "of the break" : "done") + "</span><span>" + esc(short(z)) + "</span></div>" : "") +
-      (s.valid ? h2(s.phase === "active" ? "This season" : s.phase === "upcoming" ? "Next season" : "Last season", esc(short(cfg.start) + " to " + short(cfg.end) + (from > cfg.start && !gone ? ", counted from " + short(from) : ""))) + View.tiles([
+      (s.valid ? h2(s.phase === "active" ? "This season" : s.phase === "upcoming" ? "Next season" : "Last season", esc(short(cfg.start) + " to " + short(cfg.end) + (from > cfg.start && !gone ? ", counted from " + short(from) : ""))) + View.tiles(!workedCount && !cs.length ? [["Work nights", s.total, "acc"]] : [ // a season with nothing worked has only its length to show
         ["Work nights", s.total, "acc"], ["Worked", got(workedCount), "green"], ["Calls", got(cs.length), "blue"], ["Sets", got(ss.sets), "pink"],
         ["Audio", got(esc(hrs(ss.audio))), "violet"], ["Biggest night", best ? esc(short(best)) + "<small> " + Math.round(perNight[best] / 60) + "m</small>" : "—", "orange"],
         ["Average pace", esc(xx(ss.tat)), ptone(ss.tat), true]

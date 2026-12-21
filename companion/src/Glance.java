@@ -106,5 +106,13 @@ public final class Glance {
         return g;
     }
 
+    /** How long to wait between looks at the relay. Every 5 s while the app is open, during the shift or a call, and for
+        half an hour around a shift's start, its end and the next call; once a minute otherwise, to spare battery and data. */
+    public static long pollGap(boolean foreground, boolean inShift, boolean onCall, long now, long nextShift, long nextCall, long lastEnd) {
+        long near = 30 * 60_000L;
+        boolean soon = nextShift > now && nextShift - now <= near || nextCall > now && nextCall - now <= near || lastEnd > 0 && lastEnd <= now && now - lastEnd <= near;
+        return foreground || inShift || onCall || soon ? 5_000L : 60_000L;
+    }
+
     @Override public String toString() { return String.join("|", key, label, "" + up, "" + down, word, unit, when); }
 }
