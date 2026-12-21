@@ -326,19 +326,23 @@ public class Monitor extends Service {
     }
 
     static JSONObject fetchSnapshot(String code) throws Exception {
-        HttpURLConnection c = null;
+        return Relay.fetch(Relay.URL, code, "", null).data;
+    }
+
+    static JSONObject fetchSnapshot(SharedPreferences prefs) throws Exception {
+        String code = prefs.getString("code", "");
+        JSONObject saved = readSavedData(prefs);
+        String tag = code.equals(prefs.getString("statusEtagCode", "")) ? prefs.getString("statusEtag", "") : "";
         try {
-            c = (HttpURLConnection) new URL(Relay.URL).openConnection();
-            c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(7000);
-            c.setReadTimeout(7000);
-            c.setRequestProperty("Authorization", "Bearer " + Relay.readToken(code));
-            if (c.getResponseCode() == 403) throw new javax.crypto.AEADBadTagException("403");
-            try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8"))) {
-                return Relay.open(code, r.readLine());
+            Relay.SnapshotResult res = Relay.fetch(Relay.URL, code, tag, saved);
+            String nextTag = res.etag == null ? "" : res.etag;
+            if (!nextTag.equals(prefs.getString("statusEtag", "")) || !code.equals(prefs.getString("statusEtagCode", ""))) {
+                prefs.edit().putString("statusEtag", nextTag).putString("statusEtagCode", code).apply();
             }
-        } finally {
-            if (c != null) c.disconnect();
+            return res.data;
+        } catch (javax.crypto.AEADBadTagException e) {
+            prefs.edit().remove("statusEtag").remove("statusEtagCode").apply();
+            throw e;
         }
     }
 
@@ -355,7 +359,7 @@ public class Monitor extends Service {
                 NotificationManager nm = app.getSystemService(NotificationManager.class);
                 if (nm == null || !prefs.getBoolean("run", false) || !prefs.contains("code")) return;
                 try {
-                    JSONObject d = fetchSnapshot(prefs.getString("code", ""));
+                    JSONObject d = fetchSnapshot(prefs);
                     fetched = true;
                     Main.flushPendingReplies(app);
                     boolean online = d.optBoolean("online");
@@ -408,9 +412,10 @@ public class Monitor extends Service {
     void poll() {
         if (worker.isShutdown()) return;
         try {
-            JSONObject d = fetchSnapshot(prefs.getString("code", ""));
+            JSONObject old = readSavedData(prefs);
+            JSONObject d = fetchSnapshot(prefs);
             Main.flushPendingReplies(this);
-            update(d, readSavedData(prefs));
+            update(d, old);
         } catch (javax.crypto.AEADBadTagException e) {
             offline("Check pairing code");
         } catch (Exception e) {

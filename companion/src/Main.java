@@ -741,19 +741,29 @@ public class Main extends Activity {
     @JavascriptInterface public void updates(){runOnUiThread(()->Updater.check(this,true));}
     @JavascriptInterface public String jaanuClassic(){return prefs.getString("jaanuClassic","");}
     @JavascriptInterface public void setJaanuClassic(String value){
-        if(value.matches("|spectrum|aurora|ember|lagoon"))prefs.edit().putString("jaanuClassic",value).apply();
+        if(value.matches("|spectrum|aurora|ember|lagoon")){
+            prefs.edit().putString("jaanuClassic",value).apply();
+            Widget.refresh(this);
+        }
     }
-    @JavascriptInterface public boolean gradients(){return prefs.getBoolean("jaanuGradients",false);}
+    @JavascriptInterface public boolean gradients(){return prefs.getBoolean("jaanuGradients",true);}
     @JavascriptInterface public void setGradients(boolean enabled){SharedPreferences.Editor e=prefs.edit().putBoolean("jaanuGradients",enabled);
         if(!enabled)e.remove("jaanuClassic");
-        e.apply();}
+        e.apply();
+        Widget.refresh(this);}
     @JavascriptInterface public String jaanuTheme(){return prefs.getString("jaanuTheme","lavender");}
     @JavascriptInterface public void applyJaanuTheme(String value){
-        if(value.matches("rainbow|dreams|lavender|cucumber"))prefs.edit().putString("jaanuTheme",value).apply();
+        if(value.matches("rainbow|dreams|lavender|cucumber")){
+            prefs.edit().putString("jaanuTheme",value).apply();
+            Widget.refresh(this);
+        }
     }
     @JavascriptInterface public String theme(){return prefs.getString("theme","spectrum");}
     @JavascriptInterface public void applyTheme(String value){
-        if(value.matches("spectrum|aurora|ember|lagoon"))prefs.edit().putString("theme",value).apply();
+        if(value.matches("spectrum|aurora|ember|lagoon")){
+            prefs.edit().putString("theme",value).apply();
+            Widget.refresh(this);
+        }
     }
     @JavascriptInterface public boolean custom(){return prefs.getString("sound","").startsWith("content:");}
     @JavascriptInterface public String soundLabel(){return Sounds.label(this);}

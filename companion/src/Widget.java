@@ -47,9 +47,14 @@ public class Widget extends AppWidgetProvider {
         return new int[]{width < 230 ? SMALL : height < 270 ? MEDIUM : LARGE, width, height};
     }
 
+    private static String widgetTheme(SharedPreferences p, boolean jaanu) {
+        if (!jaanu) return p.getString("theme", "spectrum");
+        String classic = p.getString("jaanuClassic", "");
+        return classic.isEmpty() ? p.getString("jaanuTheme", "lavender") : classic;
+    }
     /** The glow of the state's card. WidgetLook has the table; the free colour follows the Appearance setting. */
     static int glow(String key, SharedPreferences p, boolean jaanu) {
-        return WidgetLook.glow(key, jaanu ? p.getString("jaanuTheme", "lavender") : p.getString("theme", "spectrum"));
+        return WidgetLook.glow(key, widgetTheme(p, jaanu));
     }
     /** Label text: 45% glow and 55% white. */
     static int tint(int glow) { return WidgetLook.tint(glow); }
@@ -90,25 +95,36 @@ public class Widget extends AppWidgetProvider {
         boolean night = size != SMALL && !off && !quiet, tiles = facts.length > 0;
         int lines = WidgetLook.whenLines(when, size, w);
         boolean running = clock > 0, roomy = size == LARGE && !night; // roomy: the word sits on its "when"
-        float wordPad = 0;
+        long absMs = Math.abs(now - clock);
+        boolean hours = WidgetLook.hours(now - clock);
+        float frameH = WidgetLook.frameHeight(size, h, lines, night, tiles);
+        float wordPad = 0, heroSp, heroW;
+        int heroLines = 1;
         v.setViewVisibility(R.id.clock, running ? View.VISIBLE : View.GONE);
         v.setViewVisibility(R.id.word, running ? View.GONE : View.VISIBLE);
         if (running) {
             boolean down = g.down > 0;
-            v.setTextViewTextSize(R.id.clock, TypedValue.COMPLEX_UNIT_DIP,
-                WidgetLook.clockDp(size, WidgetLook.hours(now - clock), w, h, lines, night, tiles));
+            heroSp = WidgetLook.clockDp(size, hours, w, h, lines, night, tiles);
+            heroW = WidgetLook.clockWidth(absMs >= 10 * 3600000L ? "10:59:59" : hours ? "9:59:59" : "59:59", heroSp);
+            v.setTextViewTextSize(R.id.clock, TypedValue.COMPLEX_UNIT_DIP, heroSp);
             v.setChronometerCountDown(R.id.clock, down);
             v.setChronometer(R.id.clock, SystemClock.elapsedRealtime() - now + clock, null, true);
         } else {
             v.setChronometer(R.id.clock, SystemClock.elapsedRealtime(), null, false);
-            String shown = unit.isEmpty() || size == SMALL ? word : word + " " + unit;
-            float sp = WidgetLook.wordDp(shown, size, w, h, lines, night, tiles, roomy);
-            v.setTextViewText(R.id.word, WidgetLook.nobreak(shown));
-            v.setTextViewTextSize(R.id.word, TypedValue.COMPLEX_UNIT_DIP, sp);
-            wordPad = WidgetLook.topPad(WidgetLook.frameHeight(size, h, lines, night, tiles),
-                WidgetLook.wrapLines(WidgetLook.nobreak(shown), sp, WidgetLook.textWidth(size, w)), sp, roomy);
+            String shown = WidgetLook.nobreak(unit.isEmpty() || size == SMALL ? word : word + " " + unit);
+            heroSp = WidgetLook.wordDp(shown, size, w, h, lines, night, tiles, roomy);
+            float availW = WidgetLook.textWidth(size, w);
+            heroLines = WidgetLook.wrapLines(shown, heroSp, availW);
+            heroW = WidgetLook.maxLineWidth(shown, heroSp, availW);
+            v.setTextViewText(R.id.word, shown);
+            v.setTextViewTextSize(R.id.word, TypedValue.COMPLEX_UNIT_DIP, heroSp);
+            wordPad = WidgetLook.topPad(frameH, heroLines, heroSp, roomy);
         }
-        v.setViewPadding(R.id.word, 0, Math.round(wordPad * dp(c)), 0, 0); // every draw: updates reapply to the same view
+        String pose = WidgetLook.pose(key, quiet, hours, running);
+        float[] lay = WidgetLook.emoteLayout(pose, jaanu, size, w, frameH, heroW, heroSp, heroLines, running, wordPad);
+        float dpx = dp(c);
+        v.setViewPadding(running ? R.id.clock : R.id.word, Math.round(lay[2] * dpx), Math.round(lay[3] * dpx), 0, Math.round(lay[4] * dpx)); // every draw: updates reapply to the same view
+        applyEmote(c, v, jaanu, pose, frameH, lay, dpx);
         v.setContentDescription(android.R.id.background, (label + " " + (running
             ? Math.abs(now - clock) / 60000 + " minutes" : word + " " + unit).trim() + ". " + when).trim());
         if (size == SMALL) return v;
@@ -119,13 +135,31 @@ public class Widget extends AppWidgetProvider {
             facts(v, facts, w);
         }
         if (night) {
-            if (strip[0] == null) strip[0] = night(d, now, WidgetLook.free(jaanu ? p.getString("jaanuTheme", "lavender") : p.getString("theme", "spectrum")));
+            if (strip[0] == null) strip[0] = night(d, now, WidgetLook.free(widgetTheme(p, jaanu)));
             v.setImageViewBitmap(R.id.strip, strip[0]);
             if (size == LARGE) hours(v, d, now);
         }
         return v;
     }
     private static float dp(Context c) { return c.getResources().getDisplayMetrics().density; }
+
+    /** Places the transparent character cutout in front of the clock/word inside the hero frame for depth. */
+    private static void applyEmote(Context c, RemoteViews v, boolean jaanu, String pose, float frameH, float[] lay, float dpx) {
+        int[] slots = {R.id.emote_right, R.id.emote_left, R.id.emote_bottom, R.id.emote_top};
+        for (int id : slots) v.setViewVisibility(id, View.GONE);
+        if (pose.isEmpty() || lay[0] <= 0 || lay[5] <= 0) return;
+        int res = c.getResources().getIdentifier("widget_" + (jaanu ? "vadu_" : "jaanu_") + pose, "drawable", c.getPackageName());
+        if (res == 0) return;
+        int anc = WidgetLook.emoteAnchor(pose);
+        int slot = slots[anc];
+        int x = Math.round(lay[1] * dpx), restY = Math.max(0, Math.round((frameH - lay[0]) * dpx));
+        if (anc == WidgetLook.ANCHOR_BOTTOM) v.setViewPadding(slot, x, restY, 0, 0);
+        else if (anc == WidgetLook.ANCHOR_TOP) v.setViewPadding(slot, x, 0, 0, restY);
+        else v.setViewPadding(slot, 0, restY, 0, 0);
+        v.setImageViewResource(slot, res);
+        v.setInt(slot, "setImageAlpha", Math.round(lay[5]));
+        v.setViewVisibility(slot, View.VISIBLE);
+    }
 
     /** Tonight's calls as a strip from the start of the shift to its end, 480x64 and shared by the widgets that show it. */
     private static Bitmap night(JSONObject d, long now, int accent) {

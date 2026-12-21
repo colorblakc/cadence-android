@@ -61,6 +61,16 @@ async function readJson(request,limit){
   try{let body=new TextDecoder("utf-8",{fatal:true}).decode(bytes.subarray(0,size));JSON.parse(body);return {body};}catch{return {error:400};}
 }
 function base64url(bytes){let raw="";for(const byte of bytes)raw+=String.fromCharCode(byte);return btoa(raw).replace(/=/g,"").replace(/\+/g,"-").replace(/\//g,"_");}
+async function bodyEtag(body){
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body));
+  return '"'+Array.from(new Uint8Array(digest).slice(0,16),b=>b.toString(16).padStart(2,"0")).join("")+'"';
+}
+function etagMatches(header,etag){
+  if(!header)return false;
+  const trimmed=header.trim();
+  if(trimmed==="*")return true;
+  return trimmed.split(",").some(part=>part.trim().replace(/^W\//,"")===etag);
+}
 async function fcmAccess(env){
   if(!env.FCM_CLIENT_EMAIL || !env.FCM_PRIVATE_KEY || !env.FCM_PROJECT_ID)throw new Error("FCM is not configured");
   const enc=new TextEncoder(), now=Math.floor(Date.now()/1000);
@@ -102,7 +112,13 @@ async function handle(request,env){
     return await pushAll(store,env,item.type)?empty(204):empty(503);
   }
   if(path==="/status"){
-    if(method==="GET"){const body=await store.read();return body===null?empty(404):new Response(body,{headers});}
+    if(method==="GET"){
+      const body=await store.read();
+      if(body===null)return empty(404);
+      const etag=await bodyEtag(body);
+      if(etagMatches(request.headers.get("If-None-Match"),etag))return new Response(null,{status:304,headers:{...headers,ETag:etag}});
+      return new Response(body,{headers:{...headers,ETag:etag}});
+    }
     const data=await readJson(request,500000);if(data.error)return empty(data.error);await store.write(data.body);return empty(204);
   }
   if(path==="/backup"){

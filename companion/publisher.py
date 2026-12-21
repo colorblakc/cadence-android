@@ -24,8 +24,8 @@ from bridge import DATA, encode, snapshot
 CONFIG = Path.home() / "Library/Application Support/Cadence/relay.json"
 PUSH_STATE = CONFIG.with_name("push-last-reply")
 PUSH_ENABLED = False
-# About 7 times smaller, but apps before 5.0 can't read it. Turn on once both phones run 5.0 or later.
-COMPRESS = False
+# About 7 times smaller; apps 5.0+ unpack z=1 snapshots cleanly.
+COMPRESS = True
 
 
 def config():

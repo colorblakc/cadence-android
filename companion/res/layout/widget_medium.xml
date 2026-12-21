@@ -2,15 +2,21 @@
 <ImageView android:id="@+id/edge" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:src="@drawable/widget_edge" android:importantForAccessibility="no"/>
 <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:layout_margin="1dp" android:scaleType="fitXY" android:src="@drawable/widget_card" android:importantForAccessibility="no"/>
 <ImageView android:id="@+id/glow" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_margin="1dp" android:scaleType="fitXY" android:src="@drawable/widget_glow" android:importantForAccessibility="no"/>
-<LinearLayout android:orientation="vertical" android:paddingStart="18dp" android:paddingEnd="18dp" android:paddingTop="14dp" android:paddingBottom="14dp" android:layout_width="match_parent" android:layout_height="match_parent">
-<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+<LinearLayout android:orientation="vertical" android:paddingTop="14dp" android:paddingBottom="14dp" android:layout_width="match_parent" android:layout_height="match_parent">
+<LinearLayout android:paddingStart="18dp" android:paddingEnd="18dp" android:layout_width="match_parent" android:layout_height="wrap_content">
 <TextView android:id="@+id/label" android:textColor="#bed8ff" android:textSize="14dp" android:text="Next call in" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"/>
 <TextView android:id="@+id/when" android:textColor="#c9ced8" android:textSize="13.5dp" android:text="8:30 PM IST" android:layout_marginStart="10dp" android:gravity="end" android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end"/>
 </LinearLayout>
-<FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+<FrameLayout android:id="@+id/hero" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginStart="1dp" android:layout_marginEnd="1dp">
+<FrameLayout android:paddingStart="17dp" android:paddingEnd="17dp" android:layout_width="match_parent" android:layout_height="match_parent">
 <Chronometer android:id="@+id/clock" android:textColor="#eceef2" android:textSize="46dp" android:fontFamily="sans-serif-light" android:layout_gravity="center_vertical" android:layout_width="match_parent" android:layout_height="wrap_content" android:singleLine="true" android:includeFontPadding="false" android:letterSpacing="-0.06" android:visibility="gone"/>
 <TextView android:id="@+id/word" android:textColor="#eceef2" android:fontFamily="sans-serif-light" android:letterSpacing="-0.04" android:includeFontPadding="false" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:maxLines="3" android:ellipsize="end" android:textSize="46dp" android:text="22:52"/>
 </FrameLayout>
-<ImageView android:id="@+id/strip" android:layout_width="match_parent" android:layout_height="22dp" android:scaleType="fitXY" android:clipToOutline="true" android:background="@drawable/widget_track" android:src="@drawable/widget_strip_preview" android:importantForAccessibility="no"/>
+<ImageView android:id="@+id/emote_right" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitEnd" android:visibility="gone" android:importantForAccessibility="no"/>
+<ImageView android:id="@+id/emote_left" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitStart" android:visibility="gone" android:importantForAccessibility="no"/>
+<ImageView android:id="@+id/emote_bottom" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitStart" android:visibility="gone" android:importantForAccessibility="no"/>
+<ImageView android:id="@+id/emote_top" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitStart" android:visibility="gone" android:importantForAccessibility="no"/>
+</FrameLayout>
+<ImageView android:id="@+id/strip" android:layout_marginStart="18dp" android:layout_marginEnd="18dp" android:layout_width="match_parent" android:layout_height="22dp" android:scaleType="fitXY" android:clipToOutline="true" android:background="@drawable/widget_track" android:src="@drawable/widget_strip_preview" android:importantForAccessibility="no"/>
 </LinearLayout>
 </FrameLayout>

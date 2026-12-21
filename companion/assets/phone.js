@@ -132,7 +132,7 @@ const PAGES={
     ['leaves','Leaves','<path d="M12 21V11M4 12a8 8 0 0 1 16 0Z"/>']]
 };
 let tabs=[];
-let tab='overview', previous='', checklistOpen=false, settingsPage='', soundOpen=false, selectedInterval='', tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false;
+let tab='overview', previous='', checklistOpen=false, settingsPage='', soundOpen=false, selectedInterval='', tourReturnFocus=null,tourKeyHandler=null,tourPopHandler=null,tourResizeHandler=null,tourScrollHandler=null,tourStatePushed=false,tabTransitionUntil=0,deferredDrawTimer=null;
 const day=86400000;
 const safe=x=>String(x||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ist=(t,opts)=>new Date(t).toLocaleString('en-US',{timeZone:'Asia/Kolkata',...opts});
@@ -739,13 +739,13 @@ function changeTheme(name,el){
   runThemeTransition(()=>{Phone.applyTheme(name);draw();},el);
 }
 function select(target,instant){
-  syncTabChrome();
   const changed=tab!==target, opener=changed?{settings:'.c-gear',chat:'.c-chat'}[tab]:'', direction=instant?0:Math.sign(tabIndex(target)-tabIndex(tab));
   if(changed&&!instant)haptic('light');
   if(changed&&target!=='chat'){chatMenuMsgId='';chatMenuBelow=false;}
   tab=target;
   // An open Settings section would keep gestures and Back disabled on other tabs.
   if(target!=='settings')settingsPage='';
+  syncTabChrome();
   vaduDashForceRender=true;
   if(tab==='chat'){
     chatForceScrollBottom=true;
@@ -757,7 +757,7 @@ function select(target,instant){
     }catch(e){}
   }
   draw();
-  if(tab!=='chat' && (!instant||changed))window.scrollTo(0,0);
+  if(tab!=='chat' && (!instant||changed) && window.scrollY!==0)window.scrollTo(0,0);
   if(tab==='chat'){
     const sc=main.querySelector('.chat-scroll');
     if(sc)sc.scrollTop=sc.scrollHeight;
@@ -770,16 +770,31 @@ function select(target,instant){
     else if(opener&&!navEl.contains(document.activeElement))activePanel.querySelector(opener)?.focus({preventScroll:true});
   }
   if(direction&&!reduced.matches){
-    activePanel.getAnimations().forEach(a=>a.cancel());
-    activePanel.classList.remove('view-enter');void activePanel.offsetWidth;activePanel.classList.add('view-enter');
-    const anim=activePanel.animate([{opacity:.15,transform:'translateX('+direction*18+'px)'},{opacity:1,transform:'translateX(0)'}],{duration:290,easing:'cubic-bezier(.16,1,.3,1)'});
-    anim.onfinish=()=>activePanel.classList.remove('view-enter');
-    anim.oncancel=()=>activePanel.classList.remove('view-enter');
+    [main,vaduDashPanel].forEach(p=>{p.getAnimations().forEach(a=>a.cancel());p.classList.remove('view-enter');});
+    tabTransitionUntil=Date.now()+260;
+    activePanel.classList.add('view-enter');
+    const anim=activePanel.animate(
+      [{opacity:.38,transform:'translate3d('+direction*14+'px,0,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
+      {duration:240,easing:'cubic-bezier(.16,1,.3,1)',fill:'backwards'}
+    );
+    const finish=()=>{activePanel.classList.remove('view-enter');tabTransitionUntil=0;};
+    anim.onfinish=finish;
+    anim.oncancel=finish;
+  }else{
+    tabTransitionUntil=0;
   }
 }
+function tickDraw(){
+  if(document.hidden)return;
+  if(Date.now()<tabTransitionUntil){
+    if(!deferredDrawTimer)deferredDrawTimer=setTimeout(()=>{deferredDrawTimer=null;tickDraw();},Math.max(16,tabTransitionUntil-Date.now()+8));
+    return;
+  }
+  draw();
+}
 restoreChatDraft();
-select('overview');setInterval(draw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();});setTimeout(maybeTour,500);
-window.refresh=draw;
+select('overview');setInterval(tickDraw,1000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){tabTransitionUntil=0;draw();}});setTimeout(maybeTour,500);
+window.refresh=()=>{tabTransitionUntil=0;draw();};
 /* Android's Back: closes the topmost thing and says true, or says false so the app closes. */
 window.cadenceBack=()=>{
   const editor=document.querySelector('#message-editor:not([data-closing]) .message-editor-close');
